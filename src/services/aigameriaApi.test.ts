@@ -90,6 +90,30 @@ test('normalizeGameDetailResponse parses topics/skills cleanly without hardcoded
   assert.equal(detail.skills[0].durationSec, 48);
 });
 
+test('normalizeGameDetailResponse keeps the card record: rating, genre, realm and platforms', () => {
+  const detail = normalizeGameDetailResponse({
+    game: {
+      game_id: 'fc27',
+      name_en: 'FC 27',
+      name_fa: 'FC ۲۷',
+      realm: 'sports',
+      genre: 'sports',
+      rating_label_en: 'OVR',
+      rating_value: 88,
+      accent_color: '#22c55e',
+      platforms: '["pc", "ps5", "xbox"]',
+    },
+    topics: [],
+  });
+  assert.equal(detail.game?.id, 'fc27');
+  assert.equal(detail.game?.realm, 'sports');
+  assert.equal(detail.game?.genre, 'sports');
+  assert.equal(detail.game?.ratingLabel, 'OVR');
+  assert.equal(detail.game?.ratingValue, 88);
+  assert.deepEqual(detail.game?.platforms, ['pc', 'ps5', 'xbox']);
+  assert.deepEqual(detail.game?.name, { en: 'FC 27', fa: 'FC ۲۷' });
+});
+
 test('normalizeMediaAnalyzeResponse extracts detected game, PS5 platform, symbol sequence, and voice explanation', () => {
   // Rejects unconfirmed / empty responses cleanly
   assert.equal(normalizeMediaAnalyzeResponse({}), null);

@@ -45,6 +45,9 @@ import {
   loadLessonCatalog,
   type LessonCatalog,
 } from './lessonLoader';
+import { GameRecordPanel, gameRecordView } from './GameRecordPanel';
+import { fetchGameDetail } from '../../services/aigameriaApi';
+import type { GameDefinition } from '../../types/api';
 import {
   STATION_LABELS,
   PROJECTOR_LABELS,
@@ -183,6 +186,45 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
   const [isMuted, setIsMuted] = useState(true);
 
   const narration = useNarration();
+
+  /* -------------------------------------------------------- the card game */
+
+  // The hub opens this room from one game card, and the card carries its own
+  // game id in the URL, so the room can read the game record from the API.
+  const roomGame = useMemo(() => {
+    if (typeof window === 'undefined') return { gameId: '', name: '' };
+    const params = new URLSearchParams(window.location.search);
+    return {
+      gameId: (params.get('game') ?? '').trim(),
+      name: (params.get('name') ?? '').trim(),
+    };
+  }, []);
+
+  const [gameRecord, setGameRecord] = useState<GameDefinition | null>(null);
+
+  useEffect(() => {
+    if (!roomGame.gameId) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const detail = await fetchGameDetail(
+          roomGame.gameId,
+          LANGUAGE,
+          undefined,
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setGameRecord(detail?.game ?? null);
+      } catch {
+        // The room keeps its lesson: the record is only the card detail.
+      }
+    })();
+    return () => controller.abort();
+  }, [roomGame.gameId]);
+
+  const record = useMemo(
+    () => gameRecordView(gameRecord, LANGUAGE, roomGame.name),
+    [gameRecord, roomGame.name],
+  );
 
   /* ------------------------------------------------------------- bootstrap */
 
@@ -605,6 +647,14 @@ export function TrainingRoomStage({ onExit }: TrainingRoomStageProps) {
           )}
         </div>
       </header>
+
+      {/* The card's own record: the game this room is coaching, read from the API */}
+      {record && (
+        <GameRecordPanel
+          record={record}
+          accentHex={gameRecord?.accentHex || lesson?.accentHex || ''}
+        />
+      )}
 
       {/* Hover affordance — only while a station is under the pointer */}
       {hoverLabel && (

@@ -54,6 +54,12 @@ export interface GameDefinition {
   ambientRgb: AmbientColorRGB;
   allowedStageModes: StageMode[];
   tagline: LocalizedText;
+  /** The card's own record, as the game detail endpoint returns it. */
+  realm?: string;
+  genre?: string;
+  ratingLabel?: string;
+  ratingValue?: number;
+  platforms?: string[];
 }
 
 export interface CoachingStep {

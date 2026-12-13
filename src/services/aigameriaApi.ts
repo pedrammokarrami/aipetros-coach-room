@@ -168,13 +168,59 @@ const VALID_STAGE_MODES = new Set<StageMode>([
   'strategy',
 ]);
 
+/**
+ * The game detail answers one flat key per language (name_en, name_fa), the
+ * catalog one plain name: both become the same localized text here.
+ */
+function localizedNameFromFlatKeys(raw: Record<string, unknown>): LocalizedText | null {
+  const map: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const match = /^name[_-]([a-z]{2,5})$/i.exec(key);
+    if (match && typeof value === 'string' && value.trim()) {
+      map[match[1].toLowerCase()] = value.trim();
+    }
+  }
+  return Object.keys(map).length > 0 ? map : null;
+}
+
+/**
+ * platforms arrives as an array in the catalog and as a JSON string in the
+ * detail, so both shapes become the same list of platform ids.
+ */
+function normalizePlatformList(raw: unknown): string[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim();
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      list = Array.isArray(parsed) ? parsed : trimmed.split(',');
+    } catch {
+      list = trimmed.split(',');
+    }
+  }
+  return list
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) =>
+      entry
+        .trim()
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .toLowerCase(),
+    )
+    .filter(Boolean);
+}
+
 function normalizeGame(raw: unknown): GameDefinition | null {
   const rec = asRecord(raw);
   if (!rec) return null;
   const id = String(rec.id ?? rec.game_id ?? rec.slug ?? '').trim();
   if (!id) return null;
 
-  const name = asLocalizedText(rec.name ?? rec.title ?? rec.game_name ?? id);
+  const name = asLocalizedText(
+    rec.name ?? rec.title ?? rec.game_name ?? localizedNameFromFlatKeys(rec),
+  ) || id;
   const shortName = String(
     rec.shortName ?? rec.short_name ?? rec.code ?? id.toUpperCase().slice(0, 8),
   ).trim();
@@ -207,6 +253,13 @@ function normalizeGame(raw: unknown): GameDefinition | null {
     ambientRgb,
     allowedStageModes,
     tagline: asLocalizedText(rec.tagline ?? rec.subtitle ?? rec.description ?? ''),
+    realm: String(rec.realm ?? rec.game_realm ?? '').trim(),
+    genre: String(rec.genre ?? rec.category ?? '').trim(),
+    ratingLabel: String(
+      rec.ratingLabel ?? rec.rating_label ?? rec.rating_label_en ?? '',
+    ).trim(),
+    ratingValue: Number(rec.ratingValue ?? rec.rating_value ?? 0) || 0,
+    platforms: normalizePlatformList(rec.platforms ?? rec.platform_list),
   };
 }
 
