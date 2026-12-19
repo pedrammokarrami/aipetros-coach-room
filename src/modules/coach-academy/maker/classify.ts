@@ -19,6 +19,9 @@ export type CreationIntent = 'explanation' | 'visual-design' | 'interface' | 'pl
 export type ScenarioId =
   | 'football-tactics'
   | 'tactical-command'
+  | 'shooter-tactics'
+  | 'weapon-intel'
+  | 'mission-guide'
   | 'pause-menu'
   | 'racing-garage'
   | 'tactical-map'
@@ -62,18 +65,33 @@ const SCENARIOS: Array<{
 }> = [
   {
     id: 'character-sheet',
-    label: ['Game character design', 'طراحی شخصیت بازی'],
-    pattern: /\b(character\s+(design|sheet|concept|creator|art)|game\s+character|hero\s+concept|mascot\s+design)\b|طراحی\s*شخصیت|شخصیت\s*بازی|کاراکتر\s*بازی|کانسپت\s*شخصیت/i,
+    label: ['Character Profile', 'پروفایل شخصیت'],
+    pattern: /\b(character\s+(design|sheet|concept|creator|art|guide|profile)|game\s+character|hero\s+concept|mascot\s+design)\b|(طراحی|راهنمای|پروفایل|معرفی)\s*شخصیت|شخصیت\s*(بازی|قهرمان)|کاراکتر\s*(بازی|قهرمان)|کانسپت\s*شخصیت/i,
+  },
+  {
+    id: 'weapon-intel',
+    label: ['Weapon Intelligence', 'اطلاعات اسلحه'],
+    pattern: /\b(weapon\s+(analysis|intelligence|guide|profile|stats)|gun\s+(analysis|guide)|rifle\s+(analysis|guide)|loadout\s+analysis|weapon\s+compare)\b|تحلیل\s*(اسلحه|سلاح)|راهنمای\s*(اسلحه|سلاح|تفنگ)|(اسلحه|سلاح|تفنگ)(\s*(تحلیل|راهنما|مشخصات))?|weapon/i,
+  },
+  {
+    id: 'mission-guide',
+    label: ['Mission Intelligence', 'اطلاعات مأموریت'],
+    pattern: /\b(mission\s+(guide|briefing|intelligence|walkthrough|plan)|walkthrough|mission\s+route)\b|راهنمای\s*مأموریت|شرح\s*مأموریت|مأموریت|مرحله|کمپین/i,
+  },
+  {
+    id: 'shooter-tactics',
+    label: ['Tactical Analysis', 'تحلیل تاکتیکی'],
+    pattern: /\b(shooter\s+tactics?|fps\s+tactics?|tactical\s+board|attack\s+route|route\s+plan|map\s+and\s+route|shooter\s+map|tactics?\s+of\s+a?\s*shooter)\b|تاکتیک\s*(یک\s*)?(بازی\s*)?شوتر|شوتر\s*تاکتیک|نقشه\s*(و|با)\s*مسیر|مسیر\s*حمله|نقاط\s*(حمله|دفاع)|تخته\s*تاکتیکی/i,
   },
   {
     id: 'tactical-map',
-    label: ['Tactical map interface', 'رابط نقشه تاکتیکی'],
+    label: ['Tactical Map', 'نقشهٔ تاکتیکی'],
     pattern: /\b(counter[\s-]*strike|\bcs2\b|\bcs:?go\b|cs\s*2|tactical\s+map|strike\s+map|game\s+map|world\s+map|map\s+screen|minimap|callout(s)?\s+map|utility\s+lineups?)\b|کانتر\s*استرایک|نقشه\s*تاکتیکی|نقشه\s*کانتر|نقشه\s*بازی|نقشه\s*جهان/i,
   },
   {
     id: 'football-tactics',
-    label: ['Football tactics editor', 'ویرایشگر تاکتیک فوتبال'],
-    pattern: /\b(fifa|fc\s?2[0-9]|football|soccer|formation|4-3-3|4-4-2|3-5-2|4-2-3-1)\b|فوتبال|فوتبالی|آرایش\s*(تیم|فوتبال)|ترکیب\s*(تیم|فوتبال)|تاکتیک\s*فوتبال/i,
+    label: ['Tactical Analysis', 'تحلیل تاکتیکی'],
+    pattern: /\b(fifa|fc\s?2[0-9]|football|soccer|formation|4-3-3|4-4-2|3-5-2|4-2-3-1|sports?|basketball|volleyball|nba)\b|فوتبال|فوتبالی|ورزشی|ورزش\s*(تیمی|گروهی)|آرایش\s*(تیم|فوتبال)|ترکیب\s*(تیم|فوتبال|بارسا|رئال|باشگاه)|ترکیب|بارسا|رئال|لیورپول|تاکتیک\s*فوتبال|استراتژی.*ورزشی/i,
   },
   {
     id: 'pause-menu',
@@ -102,12 +120,12 @@ const SCENARIOS: Array<{
   },
   {
     id: 'gaming-website',
-    label: ['Gaming website', 'وب‌سایت گیمینگ'],
+    label: ['Gaming Experience', 'تجربهٔ گیمینگ'],
     pattern: /\b(gaming\s+website|game\s+website|gaming\s+site|game\s+site|esports\s+(website|site|platform)|gaming\s+platform|gaming\s+landing)\b|وب\s?سایت\s*(بازی|گیمینگ)|سایت\s*گیمینگ|سایت\s*بازی|پلتفرم\s*گیمینگ/i,
   },
   {
     id: 'tactical-command',
-    label: ['Tactical command interface', 'رابط فرمان تاکتیکی'],
+    label: ['Strategy Blueprint', 'نقشهٔ استراتژی'],
     pattern: /\b(tactics?\s+(interface|screen|editor|board|hud)|game\s+tactics?|tactical\s+(interface|strategy|command|screen|hud)|strategy\s+(interface|game)|squad\s+tactics|command\s+screen)\b|رابط\s*تاکتیکی|صفحه\s*تاکتیک|تاکتیک\s*بازی|استراتژی\s*بازی|فرمان\s*تاکتیکی/i,
   },
   {
@@ -120,6 +138,9 @@ const SCENARIOS: Array<{
 const TEMPLATE_FOR: Record<ScenarioId, TemplateKey> = {
   'football-tactics': 'sports-broadcast',
   'tactical-command': 'tactical-strategy',
+  'shooter-tactics': 'fps-shooter',
+  'weapon-intel': 'fps-shooter',
+  'mission-guide': 'tactical-strategy',
   'pause-menu': 'simulation-dashboard',
   'racing-garage': 'racing-telemetry',
   'tactical-map': 'fps-shooter',
@@ -139,16 +160,19 @@ const TEMPLATE_FOR: Record<ScenarioId, TemplateKey> = {
 const KIND_FOR: Record<ScenarioId, CreationKind> = {
   'football-tactics': 'interface',
   'tactical-command': 'interface',
+  'shooter-tactics': 'interface',
+  'weapon-intel': 'interface',
+  'mission-guide': 'interface',
   'pause-menu': 'interface',
   'racing-garage': 'interface',
   'tactical-map': 'interface',
   inventory: 'interface',
   'noir-menu': 'interface',
-  'gaming-website': 'website',
+  'gaming-website': 'interface',
   'game-menu': 'interface',
-  'character-sheet': 'image',
+  'character-sheet': 'interface',
   'racing-game': 'experience',
-  'generic-website': 'website',
+  'generic-website': 'interface',
   'image-poster': 'image',
   experience: 'experience',
   'concept-board': 'concept',
@@ -158,16 +182,19 @@ const KIND_FOR: Record<ScenarioId, CreationKind> = {
 const INTENT_FOR: Record<ScenarioId, CreationIntent> = {
   'football-tactics': 'interface',
   'tactical-command': 'interface',
+  'shooter-tactics': 'interface',
+  'weapon-intel': 'interface',
+  'mission-guide': 'interface',
   'pause-menu': 'interface',
   'racing-garage': 'interface',
   'tactical-map': 'interface',
   inventory: 'interface',
   'noir-menu': 'interface',
-  'gaming-website': 'website',
+  'gaming-website': 'interface',
   'game-menu': 'interface',
-  'character-sheet': 'visual-design',
+  'character-sheet': 'interface',
   'racing-game': 'playable-game',
-  'generic-website': 'website',
+  'generic-website': 'interface',
   'image-poster': 'visual-design',
   experience: 'experience',
   'concept-board': 'visual-design',
@@ -207,16 +234,14 @@ function scenarioFor(request: string): ScenarioId | null {
   if (IMAGE_WORDS.test(text) && !NOT_IMAGE.test(text) && !/\b(interface|menu|garage|inventory|editor)\b/i.test(text)) {
     return 'image-poster';
   }
-  // A website request stays a website even when its subject is football: the
-  // subject shapes the page's copy and artwork, not its kind.
+  for (const entry of SCENARIOS) {
+    if (entry.pattern.test(text)) return entry.id;
+  }
   const websiteWords = /\b(website|web\s*site|landing\s*page|web\s*page|site|landing)\b|وب[\s\u200c-]?سایت|سایت|لندینگ/i.test(text);
   const interfaceWords = /\b(interface|editor|menu|garage|inventory|hud|screen|app)\b|رابط|ویرایشگر|منو|گاراژ|اینونتوری|کوله[\s\u200c-]?پشتی/i.test(text);
   if (websiteWords && !interfaceWords) {
     if (/\b(gaming|game|esports|gamer)\b|گیمینگ|گیم\b|بازی/i.test(text)) return 'gaming-website';
     return 'generic-website';
-  }
-  for (const entry of SCENARIOS) {
-    if (entry.pattern.test(text)) return entry.id;
   }
   if (/\b(gaming|esports|gamer|game\s+news)\b|گیمینگ|گیم/i.test(text)) return 'gaming-website';
   if (/\b(experience|html|css|interactive|animation|scene)\b|تجربه|تعاملی|انیمیشن/i.test(text) && CREATION_VERB.test(text)) {
@@ -277,7 +302,12 @@ export async function planCreation(request: string, language: string): Promise<C
   const topic = engineTopic && engineTopic.length > 3 && engineTopic !== 'General strategy'
     ? cleanTopic(engineTopic, isFa)
     : cleanTopic(clean, isFa);
-  const title = entry ? pick(isFa, entry.label[0], entry.label[1]) : pick(isFa, 'Gaming creation', 'ساختهٔ گیمینگ');
+  let title = entry ? pick(isFa, entry.label[0], entry.label[1]) : pick(isFa, 'Gaming Experience', 'تجربهٔ گیمینگ');
+  if (scenario === 'football-tactics' && /(strategy|استراتژی)/.test(text)) {
+    title = pick(isFa, 'Strategy Blueprint', 'نقشهٔ استراتژی');
+  }
+  if (scenario === 'character-sheet') title = pick(isFa, 'Character Profile', 'پروفایل شخصیت');
+  if (scenario === 'generic-website' || scenario === 'gaming-website') title = pick(isFa, 'Gaming Experience', 'تجربهٔ گیمینگ');
 
   return {
     request: clean,

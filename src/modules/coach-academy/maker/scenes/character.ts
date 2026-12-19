@@ -35,6 +35,8 @@ interface ClassDef {
   descFa: string;
   stats: Array<[string, string, number]>;
   abilities: Array<[string, string, string]>;
+  pros: Array<[string, string]>;
+  cons: Array<[string, string]>;
   scheme: [string, string];
 }
 
@@ -55,6 +57,8 @@ const CLASSES: ClassDef[] = [
     descFa: 'جنگنده‌ای سپردار در زرهٔ حکاکی‌شده. خط را نگه می‌دارد، ضربه را می‌گیرد و فضای لازم را به گروه می‌دهد تا نفس بکشد.',
     stats: [['Strength', 'قدرت', 88], ['Defence', 'دفاع', 92], ['Speed', 'سرعت', 46], ['Courage', 'شهامت', 90]],
     abilities: [['Shield wall', 'دیوار سپر', 'shield'], ['Ground slam', 'کوبش زمین', 'flame'], ['Rally cry', 'فریاد بیداری', 'flag']],
+    pros: [['Holds choke points', 'گلوگاه‌ها را نگه می‌دارد'], ['High defence', 'دفاع بالا'], ['Team anchor', 'لنگر تیم']],
+    cons: [['Slow rotation', 'چرخش کند'], ['Short range', 'برد کوتاه'], ['Needs healer support', 'به پشتیبانی درمانگر نیاز دارد']],
     scheme: ['#ff7a1a', '#ffd166'],
   },
   {
@@ -67,6 +71,8 @@ const CLASSES: ClassDef[] = [
     descFa: 'پیشاهنگ کلاه‌دار با دو تیغه و راه فرار سریع. از تاریکی ضربه می‌زند، نقطهٔ ضعف را علامت می‌زند و دیگر رفته است.',
     stats: [['Strength', 'قدرت', 52], ['Defence', 'دفاع', 44], ['Speed', 'سرعت', 93], ['Courage', 'شهامت', 68]],
     abilities: [['Shadow step', 'قدم سایه', 'eye'], ['Twin cut', 'برش دوقلو', 'bolt'], ['Smoke veil', 'پردهٔ دود', 'layers']],
+    pros: [['Fast entry', 'ورود سریع'], ['High burst damage', 'آسیب انفجاری بالا'], ['Hard to spot', 'پیدا کردنش سخت']],
+    cons: [['Fragile', 'شکننده'], ['Needs cover', 'به سنگر نیاز دارد'], ['Low team defence', 'دفاع تیمی پایین']],
     scheme: ['#a78bfa', '#27d9c4'],
   },
   {
@@ -79,6 +85,8 @@ const CLASSES: ClassDef[] = [
     descFa: 'دانشمندی از دایره‌های کهن با عصایی که زیر باران زمزمه می‌کند. پیش از شروع نبرد، میدان را با نور و گرانش شکل می‌دهد.',
     stats: [['Strength', 'قدرت', 36], ['Defence', 'دفاع', 42], ['Speed', 'سرعت', 58], ['Courage', 'شهامت', 86]],
     abilities: [['Arcane lance', 'نیزهٔ آرکین', 'spark'], ['Gravity well', 'چاه گرانش', 'target'], ['Ward', 'سپر جادویی', 'shield']],
+    pros: [['Area control', 'کنترل منطقه'], ['Long range', 'برد بلند'], ['Team support', 'پشتیبانی تیم']],
+    cons: [['Low defence', 'دفاع پایین'], ['Punished up close', 'در نبرد نزدیک تنبیه می‌شود'], ['Slow cast', 'اجرای کند']],
     scheme: ['#a78bfa', '#f0c46a'],
   },
 ];
@@ -146,11 +154,13 @@ export function renderCharacter(plan: CreationPlan, _design: DesignSystem): Scen
         `<li class="ability"><span class="ability-icon">${icon(glyph)}</span><span>${esc(isFa ? fa : en)}</span></li>`,
     )
     .join('');
+  const prosHtml = initial.pros.map(([en, fa]) => `<li>${icon('check')}<span>${esc(isFa ? fa : en)}</span></li>`).join('');
+  const consHtml = initial.cons.map(([en, fa]) => `<li>${icon('close')}<span>${esc(isFa ? fa : en)}</span></li>`).join('');
 
   const body = `<div class="app">
   <h1 class="sr-only">${esc(request)}</h1>
   <header class="topbar">
-    <div class="brand"><span class="mark">${icon('shield')}</span><div><strong>CHARACTER SHEET</strong><small>${esc(pick(isFa, 'Game character design', 'طراحی شخصیت بازی'))}</small></div></div>
+    <div class="brand"><span class="mark">${icon('shield')}</span><div><strong>CHARACTER PROFILE</strong><small>${esc(pick(isFa, 'Character guide', 'راهنمای شخصیت'))}</small></div></div>
     <div class="class-tabs" role="group" aria-label="${esc(pick(isFa, 'Class', 'کلاس'))}">${classTabs}</div>
     <span class="sheet-id">CD-${String(seed % 900 + 100).padStart(3, '0')}</span>
   </header>
@@ -185,6 +195,15 @@ export function renderCharacter(plan: CreationPlan, _design: DesignSystem): Scen
       <section class="panel">
         <span class="eyebrow">${esc(pick(isFa, 'Abilities', 'توانایی‌ها'))}</span>
         <ul class="abilities" data-abilities>${abilityRows}</ul>
+      </section>
+
+      <section class="panel">
+        <span class="eyebrow">${esc(pick(isFa, 'Analysis', 'تحلیل'))}</span>
+        <h3 class="panel-title">${esc(pick(isFa, 'Strengths & weaknesses', 'نقاط قوت و ضعف'))}</h3>
+        <div class="pros-grid">
+          <ul class="pros" data-pros>${prosHtml}</ul>
+          <ul class="cons" data-cons>${consHtml}</ul>
+        </div>
       </section>
     </aside>
   </div>
@@ -223,6 +242,12 @@ h2{font-family:var(--display);font-size:32px;line-height:1.05;letter-spacing:.03
 .abilities{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:7px}
 .ability{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03);font-size:12px;font-weight:600;color:var(--ink)}
 .ability-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:9px;border:1px solid color-mix(in srgb,var(--accent2) 35%,transparent);background:color-mix(in srgb,var(--accent2) 12%,transparent);color:var(--accent2);flex:none}
+.panel-title{font-family:var(--body);font-size:13px;font-weight:700;margin:0 0 10px}
+.pros-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.pros,.cons{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.pros li,.cons li{display:flex;align-items:flex-start;gap:7px;padding:8px 9px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.025);font-size:11px;line-height:1.4;color:var(--ink)}
+.pros li .ic{width:14px;height:14px;color:var(--accent2);margin-top:1px;flex:none}
+.cons li .ic{width:14px;height:14px;color:#ff6b6b;margin-top:1px;flex:none}
 @media (min-width:960px){
   .sheet{grid-template-columns:minmax(0,1.05fr) minmax(340px,.85fr);gap:16px;padding:16px}
   .info{position:sticky;top:76px;max-height:calc(100dvh - 92px);overflow:auto}
@@ -248,10 +273,12 @@ h2{font-family:var(--display);font-size:32px;line-height:1.05;letter-spacing:.03
       desc: isFa ? cls.descFa : cls.descEn,
       stats: cls.stats.map(([en, fa, value]) => ({ label: isFa ? fa : en, value: value })),
       abilities: cls.abilities.map(([en, fa, glyph]) => ({ label: isFa ? fa : en, glyph: glyph })),
+      pros: cls.pros.map(([en, fa]) => (isFa ? fa : en)),
+      cons: cls.cons.map(([en, fa]) => (isFa ? fa : en)),
       scheme: cls.scheme,
     })),
   )};
-  var ICONS = ${JSON.stringify(Object.fromEntries(Array.from(new Set(CLASSES.flatMap((cls) => cls.abilities.map(([, , glyph]) => glyph)))).map((name) => [name, icon(name)])))};
+  var ICONS = ${JSON.stringify(Object.fromEntries(Array.from(new Set([...CLASSES.flatMap((cls) => cls.abilities.map(([, , glyph]) => glyph)), 'check', 'close'])).map((name) => [name, icon(name)])))};
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.class-chip'));
   var schemes = Array.prototype.slice.call(document.querySelectorAll('.scheme'));
   var arts = Array.prototype.slice.call(document.querySelectorAll('.hero-art-svg'));
@@ -265,6 +292,8 @@ h2{font-family:var(--display);font-size:32px;line-height:1.05;letter-spacing:.03
     var desc = document.querySelector('[data-class-desc]');
     var stats = document.querySelector('[data-stats]');
     var abilities = document.querySelector('[data-abilities]');
+    var pros = document.querySelector('[data-pros]');
+    var cons = document.querySelector('[data-cons]');
     if (name) name.textContent = cls.name;
     if (role) role.textContent = cls.role;
     if (desc) desc.textContent = cls.desc;
@@ -284,6 +313,22 @@ h2{font-family:var(--display);font-size:32px;line-height:1.05;letter-spacing:.03
         li.className = 'ability';
         li.innerHTML = '<span class="ability-icon">' + (ICONS[ability.glyph] || '') + '</span><span>' + ability.label + '</span>';
         abilities.appendChild(li);
+      });
+    }
+    if (pros) {
+      pros.innerHTML = '';
+      cls.pros.forEach(function(text) {
+        var li = document.createElement('li');
+        li.innerHTML = (ICONS.check || '') + '<span>' + text + '</span>';
+        pros.appendChild(li);
+      });
+    }
+    if (cons) {
+      cons.innerHTML = '';
+      cls.cons.forEach(function(text) {
+        var li = document.createElement('li');
+        li.innerHTML = (ICONS.close || '') + '<span>' + text + '</span>';
+        cons.appendChild(li);
       });
     }
     arts.forEach(function(art) {

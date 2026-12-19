@@ -469,4 +469,117 @@ test.describe('the cinematic coach page', () => {
     await expect(frame.locator('body')).toContainText('تاکتیک');
     expectClean(problems);
   });
+
+  async function expectGamingIntelligence(frame, expectedText) {
+    const text = await frame.locator('body').innerText();
+    expect(text).toContain(expectedText);
+    expect(text).not.toMatch(
+      /Website Created|Your Website|Web Page Created|Your New Site|HTML\/CSS Website|وب‌سایت|وبسایت|سایت ساخته/i,
+    );
+    return text;
+  }
+
+  test('a shooter tactics request becomes a Tactical Analysis board with routes', async ({ page }) => {
+    const problems = watch(page);
+    const { shell, frame } = await create(page, 'تاکتیک یک بازی شوتر');
+    await expect(shell).toHaveAttribute('data-language', 'fa');
+    await expect(shell).toHaveAttribute('dir', 'rtl');
+    await expect(frame.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(frame.locator('[data-testid="tactical-board"]')).toBeVisible();
+    await expect(frame.locator('.route-card')).toHaveCount(3);
+    await expect(frame.locator('.route-path')).toHaveCount(3);
+    await expect(frame.locator('.point')).toHaveCount(9);
+    await frame.locator('.route-card[data-route="b"]').click();
+    await expect(frame.locator('[data-route-title]')).toContainText('B');
+    await expect(frame.locator('.route-path[data-route="b"]')).toHaveClass(/is-active/);
+    await frame.locator('.mode[data-mode="defense"]').click();
+    await expect(frame.locator('[data-point-name]')).toHaveText('دفاع A');
+    await expectGamingIntelligence(frame, 'تحلیل تاکتیکی');
+    await expectGamingIntelligence(frame, 'مسیرهای حمله');
+    expectClean(problems);
+  });
+
+  test('a map and attack-route request opens the Tactical Analysis routes', async ({ page }) => {
+    const problems = watch(page);
+    const { frame } = await create(page, 'نقشه و مسیر حمله');
+    await expect(frame.locator('[data-testid="tactical-board"]')).toBeVisible();
+    await expect(frame.locator('.route-card')).toHaveCount(3);
+    await frame.locator('.route-card[data-route="c"]').click();
+    await expect(frame.locator('[data-route-title]')).toContainText('C');
+    await expect(frame.locator('[data-point-name]')).toHaveText('هدف A');
+    await expectGamingIntelligence(frame, 'حمله');
+    await expectGamingIntelligence(frame, 'دفاع');
+    expectClean(problems);
+  });
+
+  test('a weapon analysis request becomes a Weapon Intelligence panel', async ({ page }) => {
+    const problems = watch(page);
+    const { frame } = await create(page, 'تحلیل اسلحه');
+    await expect(frame.locator('[data-testid="weapon-stage"]')).toBeVisible();
+    await expect(frame.locator('.weapon-tab')).toHaveCount(4);
+    await expect(frame.locator('.stat-row')).toHaveCount(6);
+    await expect(frame.locator('.range-fill')).toBeVisible();
+    expect(await frame.locator('[data-pros] li').count()).toBeGreaterThanOrEqual(3);
+    expect(await frame.locator('[data-cons] li').count()).toBeGreaterThanOrEqual(3);
+    await expect(frame.locator('[data-loadout] .slot')).toHaveCount(3);
+    await frame.locator('.weapon-tab[data-weapon="smg"]').click();
+    await expect(frame.locator('[data-weapon-name]')).toHaveText('اسمی‌جی وکتور');
+    await expect(frame.locator('[data-stats] .stat-row')).toHaveCount(6);
+    await expectGamingIntelligence(frame, 'تحلیل تخصصی اسلحه');
+    await expectGamingIntelligence(frame, 'نقاط قوت و ضعف');
+    expectClean(problems);
+  });
+
+  test('a character guide request becomes a Character Profile with strengths and weaknesses', async ({
+    page,
+  }) => {
+    const problems = watch(page);
+    const { frame } = await create(page, 'راهنمای شخصیت');
+    await expect(frame.locator('.hero-art-svg.is-active')).toBeVisible();
+    await expect(frame.locator('.class-chip')).toHaveCount(3);
+    await expect(frame.locator('[data-abilities] li')).toHaveCount(3);
+    await expect(frame.locator('[data-pros] li')).toHaveCount(3);
+    await expect(frame.locator('[data-cons] li')).toHaveCount(3);
+    await frame.locator('.class-chip[data-class="rogue"]').click();
+    await expect(frame.locator('[data-class-name]')).toHaveText('قدم‌شب');
+    await expect(frame.locator('[data-pros]')).toContainText('ورود سریع');
+    await expect(frame.locator('[data-cons]')).toContainText('شکننده');
+    await expectGamingIntelligence(frame, 'راهنمای شخصیت');
+    await expectGamingIntelligence(frame, 'نقاط قوت و ضعف');
+    expectClean(problems);
+  });
+
+  test('a sports game strategy request becomes a Strategy Blueprint pitch', async ({ page }) => {
+    const problems = watch(page);
+    const { shell, frame } = await create(page, 'استراتژی یک بازی ورزشی');
+    await expect(shell).toHaveAttribute('data-language', 'fa');
+    await expect(frame.locator('[data-testid="tactics-pitch"]')).toBeVisible();
+    await expect(frame.locator('.player')).toHaveCount(11);
+    await expect(frame.locator('.formation-chip')).toHaveCount(4);
+    await expect(frame.locator('[data-formation-name]')).toContainText('۴-۳-۳');
+    await frame.locator('.formation-chip[data-formation="1"]').click();
+    await expect(frame.locator('[data-formation-name]')).toContainText('۴-۴-۲');
+    await expectGamingIntelligence(frame, 'آرایش');
+    await expectGamingIntelligence(frame, 'تحلیل تاکتیکی');
+    expectClean(problems);
+  });
+
+  test('a mission guide request becomes a Mission Intelligence briefing', async ({ page }) => {
+    const problems = watch(page);
+    const { frame } = await create(page, 'راهنمای مأموریت');
+    await expect(frame.locator('[data-testid="mission-map"]')).toBeVisible();
+    await expect(frame.locator('.phase-tab')).toHaveCount(3);
+    await expect(frame.locator('.marker')).toHaveCount(3);
+    await expect(frame.locator('.objective')).toHaveCount(5);
+    await expect(frame.locator('[data-testid="mission-objectives"]')).toBeVisible();
+    await frame.locator('.phase-tab[data-phase="sabotage"]').click();
+    await expect(frame.locator('[data-phase-brief]')).toContainText('رله');
+    await expect(frame.locator('[data-steps] li')).toHaveCount(3);
+    const firstObjective = frame.locator('.objective').first();
+    await firstObjective.click();
+    await expect(firstObjective).toHaveAttribute('aria-pressed', 'false');
+    await expectGamingIntelligence(frame, 'شرح مأموریت');
+    await expectGamingIntelligence(frame, 'اهداف');
+    expectClean(problems);
+  });
 });

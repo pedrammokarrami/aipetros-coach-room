@@ -23,6 +23,9 @@ import { renderFootball } from './maker/scenes/football';
 import { renderPause } from './maker/scenes/pause';
 import { renderGarage } from './maker/scenes/garage';
 import { renderTacticalMap } from './maker/scenes/tacticalMap';
+import { renderTacticalBoard } from './maker/scenes/tacticalBoard';
+import { renderWeaponIntel } from './maker/scenes/weaponIntel';
+import { renderMissionGuide } from './maker/scenes/missionGuide';
 import { renderInventory } from './maker/scenes/inventory';
 import { renderNoir } from './maker/scenes/noir';
 import { renderGamingWebsite } from './maker/scenes/gamingWebsite';
@@ -101,6 +104,10 @@ function renderScene(
     'pause-menu': () => renderPause(plan, design) as SceneModule,
     'racing-garage': () => renderGarage(plan, design) as SceneModule,
     'tactical-map': () => renderTacticalMap(plan, design) as SceneModule,
+    'tactical-board': () => renderTacticalBoard(plan, design) as SceneModule,
+    'shooter-tactics': () => renderTacticalBoard(plan, design) as SceneModule,
+    'weapon-intel': () => renderWeaponIntel(plan, design) as SceneModule,
+    'mission-guide': () => renderMissionGuide(plan, design) as SceneModule,
     inventory: () => renderInventory(plan, design) as SceneModule,
     'noir-menu': () => renderNoir(plan, design) as SceneModule,
     'gaming-website': () => renderGamingWebsite(plan, design) as SceneModule,

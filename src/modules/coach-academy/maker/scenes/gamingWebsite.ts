@@ -199,7 +199,7 @@ export function renderGamingWebsite(plan: CreationPlan, _design: DesignSystem): 
 
   <footer class="footer">
     <div class="brand"><span class="brand-mark">${icon('spark')}</span><span>NEXUS<em>PLAY</em></span></div>
-    <p>${esc(pick(isFa, 'A gaming website composed locally by the Petros UIX engine. Demo mode — no real accounts or downloads.', 'وب‌سایت گیمینگ ساخته‌شدهٔ محلی توسط موتور Petros UIX. حالت نمایشی — بدون حساب و دانلود واقعی.'))}</p>
+    <p>${esc(pick(isFa, 'A gaming experience composed locally by the Petros UIX engine. Demo mode — no real accounts or downloads.', 'یک تجربهٔ گیمینگ ساخته‌شدهٔ محلی توسط موتور Petros UIX. حالت نمایشی — بدون حساب و دانلود واقعی.'))}</p>
     <span class="footer-note">AIGAMERIA · 2026</span>
   </footer>
 
