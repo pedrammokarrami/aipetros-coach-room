@@ -157,7 +157,7 @@ export function renderGamingWebsite(plan: CreationPlan, _design: DesignSystem): 
         </div>
       </div>
       <div class="hero-art" aria-hidden="true">
-        <svg viewBox="0 0 520 520">
+        <svg class="hero-svg" viewBox="0 0 520 520">
           <defs>
             <radialGradient id="orb"><stop offset="0" stop-color="#ffffff" stop-opacity=".9"/><stop offset=".4" stop-color="#8b5cf6" stop-opacity=".7"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></radialGradient>
             <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient>
