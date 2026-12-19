@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "experimentalDecorators": true,
+    "useDefineForClassFields": false,
+    "module": "ESNext",
+    "types": ["vite/client"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "allowJs": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    },
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": [
+    "src/main.tsx",
+    "src/App.tsx",
+    "src/modules/visor/**/*.ts",
+    "src/modules/visor/**/*.tsx",
+    "src/modules/isometric/**/*.ts",
+    "src/modules/isometric/**/*.tsx",
+    "src/modules/social/**/*.ts",
+    "src/modules/social/**/*.tsx",
+    "src/motion/**/*.ts",
+    "src/types/**/*.ts"
+  ],
+  "exclude": ["dist", "**/*.test.ts"]
+}
