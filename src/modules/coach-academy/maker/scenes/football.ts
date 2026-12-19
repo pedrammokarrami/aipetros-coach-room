@@ -403,7 +403,8 @@ h2{font-family:var(--display);font-size:17px;letter-spacing:.02em;line-height:1.
 }
 @media (max-width: 720px){
   .topnav{order:3;width:100%;margin-inline:0;justify-content:center}
-  .pitch{width:100%;max-width:460px}
+  .pitch-stage{order:-1}
+  .pitch{width:min(100%,calc((100dvh - 170px) * 0.69));max-width:460px}
   .tactics-layout{padding:10px;gap:12px}
   .topbar{padding:10px 12px}
   .match-chip{display:none}
