@@ -269,7 +269,7 @@ export function renderFootball(plan: CreationPlan, design: DesignSystem): SceneR
   <header class="topbar">
     <div class="brand">
       <span class="mark">${icon('shield')}</span>
-      <div><strong>TACTICS</strong><small>${esc(isFa ? 'آکادمی تاکتیک آپتروس' : 'AIPETROS TACTICS BOARD')}</small></div>
+      <div><strong>TACTICS</strong><small>${esc(isFa ? 'تحلیل تاکتیکی — آکادمی آپتروس' : 'AIPETROS TACTICS BOARD')}</small></div>
     </div>
     <nav class="topnav" aria-label="${esc(isFa ? 'ناوبری' : 'Sections')}">
       <span class="topnav-pill">${esc(pick(isFa, 'Squad', 'ترکیب'))}</span>

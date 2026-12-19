@@ -95,7 +95,7 @@ export function renderTacticalBoard(plan: CreationPlan, _design: DesignSystem): 
   const body = `<div class="app">
   <h1 class="sr-only">${esc(request)}</h1>
   <header class="topbar">
-    <div class="brand"><span class="mark">${icon('target')}</span><div><strong>TACTICAL ANALYSIS</strong><small>${esc(isFa ? 'تختهٔ تاکتیکی — مسیر و موقعیت' : 'Tactical board — routes and positions')}</small></div></div>
+    <div class="brand"><span class="mark">${icon('target')}</span><div><strong>TACTICAL ANALYSIS</strong><small>${esc(isFa ? 'تحلیل تاکتیکی — مسیر و موقعیت' : 'Tactical analysis — routes and positions')}</small></div></div>
     <div class="mode-tabs" role="group" aria-label="${esc(t('Side', 'سمت'))}">
       <button type="button" class="mode is-active" data-mode="attack" aria-pressed="true">${icon('arrow')}<span>${esc(t('Attack', 'حمله'))}</span></button>
       <button type="button" class="mode" data-mode="defense" aria-pressed="false">${icon('shield')}<span>${esc(t('Defense', 'دفاع'))}</span></button>
