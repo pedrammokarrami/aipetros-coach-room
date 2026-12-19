@@ -95,7 +95,7 @@ export function renderRacingGame(plan: CreationPlan, _design: DesignSystem): Sce
 .hud-cell strong{font-family:var(--mono);font-size:12px;color:var(--ink)}
 .hud-cell:first-child strong{color:var(--accent2)}
 .stage{position:relative;flex:1;display:flex;align-items:center;justify-content:center;padding:10px;min-height:0}
-canvas{display:block;width:min(100%,520px);height:auto;max-height:calc(100dvh - 190px);aspect-ratio:3/4;border-radius:20px;border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);background:#06090f;box-shadow:0 28px 70px rgba(0,0,0,.55),0 0 50px color-mix(in srgb,var(--accent) 12%,transparent)}
+canvas{display:block;width:min(100%,520px,calc((100dvh - 190px) * 0.75));height:auto;aspect-ratio:3/4;border-radius:20px;border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);background:#06090f;box-shadow:0 28px 70px rgba(0,0,0,.55),0 0 50px color-mix(in srgb,var(--accent) 12%,transparent)}
 .start-overlay,.pause-overlay,.over-overlay{position:absolute;inset:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;border-radius:20px;background:rgba(5,7,12,.72);backdrop-filter:blur(8px);padding:18px;z-index:3}
 .start-overlay[hidden],.pause-overlay[hidden],.over-overlay[hidden]{display:none}
 .start-overlay h2,.over-overlay h2{font-family:var(--display);font-size:clamp(30px,5vw,52px);line-height:1;letter-spacing:.04em}
@@ -211,6 +211,25 @@ canvas{display:block;width:min(100%,520px);height:auto;max-height:calc(100dvh - 
     state.enemies.push({ x: x, y: -120, w: width, h: 84, speed: 120 + Math.random() * 80, color: colors[lane % colors.length] });
   }
 
+  function rrect(x, y, w, h, r) {
+    var radius = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+  function fillRound(x, y, w, h, r) {
+    rrect(x, y, w, h, r);
+    ctx.fill();
+  }
+
   function drawCar(cx, cy, color, isPlayer) {
     ctx.save();
     ctx.translate(cx, cy);
@@ -218,32 +237,24 @@ canvas{display:block;width:min(100%,520px);height:auto;max-height:calc(100dvh - 
       ctx.shadowColor = 'rgba(255,59,48,.55)';
       ctx.shadowBlur = 22;
     }
-    ctx.fillStyle = isPlayer ? 'rgba(255,59,48,.18)';
+    ctx.fillStyle = isPlayer ? 'rgba(255,59,48,.18)' : 'rgba(0,0,0,0)';
     ctx.beginPath();
     ctx.ellipse(0, 34, 34, 10, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#0a0d13';
-    ctx.beginPath();
-    ctx.roundRect(-24, -44, 12, 22, 4);
-    ctx.roundRect(12, -44, 12, 22, 4);
-    ctx.roundRect(-24, 22, 12, 22, 4);
-    ctx.roundRect(12, 22, 12, 22, 4);
-    ctx.fill();
+    fillRound(-24, -44, 12, 22, 4);
+    fillRound(12, -44, 12, 22, 4);
+    fillRound(-24, 22, 12, 22, 4);
+    fillRound(12, 22, 12, 22, 4);
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.roundRect(-22, -48, 44, 96, 14);
-    ctx.fill();
+    fillRound(-22, -48, 44, 96, 14);
     ctx.fillStyle = 'rgba(8,12,20,.85)';
-    ctx.beginPath();
-    ctx.roundRect(-15, -30, 30, 26, 8);
-    ctx.roundRect(-15, 8, 30, 20, 8);
-    ctx.fill();
+    fillRound(-15, -30, 30, 26, 8);
+    fillRound(-15, 8, 30, 20, 8);
     ctx.fillStyle = 'rgba(255,255,255,.85)';
-    ctx.beginPath();
-    ctx.roundRect(-16, -47, 10, 5, 2);
-    ctx.roundRect(6, -47, 10, 5, 2);
-    ctx.fill();
+    fillRound(-16, -47, 10, 5, 2);
+    fillRound(6, -47, 10, 5, 2);
     ctx.restore();
   }
 
@@ -272,7 +283,6 @@ canvas{display:block;width:min(100%,520px);height:auto;max-height:calc(100dvh - 
     roadGrad.addColorStop(1, '#171a22');
     ctx.fillStyle = roadGrad;
     ctx.fillRect(roadX, 0, roadW, H);
-    ctx.strokeStyle = 'var(--accent-2)';
     ctx.strokeStyle = '#ffb020';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -376,8 +386,8 @@ canvas{display:block;width:min(100%,520px);height:auto;max-height:calc(100dvh - 
     else if (state.mode === 'paused') setPaused(false);
   });
 
-  draw();
   if (startOverlay) startOverlay.hidden = false;
+  draw();
   state.raf = requestAnimationFrame(step);
 })();
 `;
