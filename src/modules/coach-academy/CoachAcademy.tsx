@@ -1,15 +1,18 @@
 /**
- * The coach page — one message, then the webview.
+ * The coach page — a cinematic creation machine, not a chatbot.
  *
- * 1. Landing — the Anaglyph-3D word sits in the middle of the page; its text
- *    is the coach API's welcome message when the API answers (otherwise
- *    "DEPTH-3D").
- * 2. Ask — the word moves up to the top and the visitor writes one message
- *    (text, and/or a photo or video) with the send button.
- * 3. After sending — the composer is gone (the visitor can send one message
- *    only) and a webview opens from the bottom, where the coaching frontend
- *    is built live by the Petros UIX engine (Aipetros-ui-generetor) inside
- *    the visitor's own language.
+ * 1. Entry: one futuristic core floats at the centre of the screen.
+ * 2. Touch it: the core flashes, its orbits spin, its energy bursts, then it
+ *    travels up to the top and a futuristic glass workspace rises beneath it
+ *    with a spring.
+ * 3. Create: the visitor describes a website, an image, a game interface, an
+ *    HTML/CSS experience or a visual concept; the engine runs, the interface
+ *    reacts, and the result materialises in a live preview inside a safe,
+ *    isolated iframe (srcDoc, no scripts, no network).
+ * 4. Close the preview and start another creation.
+ *
+ * The creation engine is the local Petros UIX engine (Aipetros-ui-generetor);
+ * the page never pretends a remote AI model made the result.
  */
 import {
   useCallback,
@@ -17,17 +20,15 @@ import {
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
   type FormEvent,
 } from 'react';
-import { ArrowUp, Image as ImageIcon, Sparkles, Video, X } from 'lucide-react';
-import { AcademyView } from './AcademyView';
+import { ArrowUp, Sparkles, X } from 'lucide-react';
 import {
-  generateAcademyPlan,
-  type AcademyPlan,
-  type StageId,
-  type StageStatus,
-} from './plan';
+  createCreation,
+  type CreationResult,
+  type CreationStageId,
+  type CreationStatus,
+} from './creator';
 import {
   CHROME_KEYS,
   EN,
@@ -44,26 +45,36 @@ import {
   normalizeLanguage,
 } from './language';
 
-type Phase = 'landing' | 'ask';
+type Phase = 'idle' | 'awakening' | 'workspace' | 'creating' | 'preview';
 
 interface StageState {
-  id: StageId;
-  status: StageStatus;
-  detail?: string;
+  id: CreationStageId;
+  status: CreationStatus;
 }
 
-interface CoachAttachment {
-  id: string;
-  name: string;
-  kind: 'image' | 'video';
-  url: string;
-}
-
-const STAGE_IDS: StageId[] = ['understanding', 'discovery', 'visual', 'coach', 'ready'];
-const MAX_ATTACHMENTS = 6;
+const STAGE_IDS: CreationStageId[] = ['understanding', 'scene', 'materialize', 'ready'];
+const STAGE_KEYS: Record<CreationStageId, string> = {
+  understanding: 'create.stage.understanding',
+  scene: 'create.stage.scene',
+  materialize: 'create.stage.materialize',
+  ready: 'create.stage.ready',
+};
+const CHIP_KEYS: string[] = [
+  'workspace.chip.website',
+  'workspace.chip.image',
+  'workspace.chip.interface',
+  'workspace.chip.experience',
+  'workspace.chip.concept',
+];
+const SPARKS = Array.from({ length: 10 }, (_, index) => ({
+  left: `${((index * 37 + 11) % 92) + 4}%`,
+  top: `${((index * 53 + 18) % 86) + 8}%`,
+  delay: `${(index * 0.9).toFixed(2)}s`,
+  duration: `${7 + (index % 5) * 1.5}s`,
+}));
 
 function initialStages(): StageState[] {
-  return STAGE_IDS.map((id) => ({ id, status: 'pending' as StageStatus }));
+  return STAGE_IDS.map((id) => ({ id, status: 'pending' as CreationStatus }));
 }
 
 function initialState(): Record<string, string> {
@@ -71,41 +82,18 @@ function initialState(): Record<string, string> {
   return builtInTable(lang) || EN;
 }
 
-function releaseAttachment(item: CoachAttachment): void {
-  try {
-    URL.revokeObjectURL(item.url);
-  } catch {
-    // Already released.
-  }
-}
-
 export function CoachAcademy() {
-  const [phase, setPhase] = useState<Phase>('landing');
+  const [phase, setPhase] = useState<Phase>('idle');
   const [language, setLanguage] = useState<string>(() => deviceLanguage());
   const [table, setTable] = useState<Record<string, string>>(initialState);
-  const [text, setText] = useState('');
-  const [pending, setPending] = useState<CoachAttachment[]>([]);
-  const [sent, setSent] = useState(false);
+  const [request, setRequest] = useState('');
   const [stages, setStages] = useState<StageState[]>(initialStages);
-  const [plan, setPlan] = useState<AcademyPlan | null>(null);
+  const [creation, setCreation] = useState<CreationResult | null>(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const runId = useRef(0);
   const langRun = useRef(0);
-  const pendingRef = useRef<CoachAttachment[]>([]);
-
-  useEffect(() => {
-    pendingRef.current = pending;
-  }, [pending]);
-
-  useEffect(
-    () => () => {
-      pendingRef.current.forEach(releaseAttachment);
-    },
-    [],
-  );
 
   const t = useMemo<Translator>(() => tableTranslator(table, EN), [table]);
 
@@ -152,90 +140,54 @@ export function CoachAcademy() {
     })();
   }, []);
 
-  const enterAsk = useCallback(() => {
-    setPhase('ask');
-  }, []);
+  const activate = useCallback(() => {
+    if (phase !== 'idle') return;
+    setPhase('awakening');
+  }, [phase]);
 
-  // The landing moves on by itself, or at a tap/Enter.
+  // The core reacts for a moment, then docks up and the workspace rises.
   useEffect(() => {
-    if (phase !== 'landing') return;
-    const timer = window.setTimeout(() => setPhase('ask'), 2800);
+    if (phase !== 'awakening') return;
+    const timer = window.setTimeout(() => setPhase('workspace'), 680);
     return () => window.clearTimeout(timer);
   }, [phase]);
 
+  // The prompt takes the focus once the workspace is open.
   useEffect(() => {
-    if (phase !== 'ask' || sent) return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 120);
+    if (phase !== 'workspace') return;
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 640);
     return () => window.clearTimeout(timer);
-  }, [phase, sent]);
+  }, [phase]);
 
-  const addFiles = useCallback(
-    (input: HTMLInputElement, kind: 'image' | 'video') => {
-      const list = input.files;
-      if (!list || list.length === 0) return;
-      const created: CoachAttachment[] = [];
-      Array.from(list)
-        .slice(0, MAX_ATTACHMENTS)
-        .forEach((file) => {
-          const okType = kind === 'video'
-            ? file.type.startsWith('video/')
-            : file.type.startsWith('image/');
-          if (!okType) return;
-          try {
-            created.push({
-              id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-              name: file.name.slice(0, 120),
-              kind,
-              url: URL.createObjectURL(file),
-            });
-          } catch {
-            // A blocked object URL skips this file.
-          }
-        });
-      input.value = '';
-      if (created.length === 0) return;
-      setPending((previous) => {
-        const room = Math.max(0, MAX_ATTACHMENTS - previous.length);
-        if (room === 0) {
-          created.forEach(releaseAttachment);
-          return previous;
-        }
-        const kept = created.slice(0, room);
-        created.slice(room).forEach(releaseAttachment);
-        return [...previous, ...kept];
-      });
-      setError('');
-    },
-    [],
-  );
-
-  const removeAttachment = useCallback((item: CoachAttachment) => {
-    releaseAttachment(item);
-    setPending((previous) => previous.filter((entry) => entry.id !== item.id));
+  const closePreview = useCallback(() => {
+    runId.current += 1;
+    setCreation(null);
+    setError('');
+    setStages(initialStages());
+    setRequest('');
+    setPhase('workspace');
+    window.setTimeout(() => inputRef.current?.focus(), 480);
   }, []);
 
-  const handleImageChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      addFiles(event.target, 'image');
-    },
-    [addFiles],
-  );
+  // Esc closes the live preview and returns to the workspace.
+  useEffect(() => {
+    if (phase !== 'preview') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closePreview();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [phase, closePreview]);
 
-  const handleVideoChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      addFiles(event.target, 'video');
-    },
-    [addFiles],
-  );
-
-  // The visitor sends one message; the webview opens below it from then on.
-  const handleSend = useCallback(
+  const submit = useCallback(
     (event?: FormEvent<HTMLFormElement>) => {
       event?.preventDefault();
-      if (phase !== 'ask' || sent || busy) return;
-      const typed = text.trim();
-      if (!typed && pending.length === 0) {
-        setError('chat.empty');
+      if (phase !== 'workspace') return;
+      const clean = request.trim();
+      if (!clean) {
+        setError('workspace.empty');
         return;
       }
 
@@ -243,60 +195,46 @@ export function CoachAcademy() {
       runId.current = run;
       setError('');
 
-      const lang = typed ? detectLanguage(typed) : language;
-      if (typed && lang !== language) switchLanguage(lang);
-      // A photo/video on its own is the question, in the page's language.
-      const requestText = typed || t('chat.attachmentQuestion');
+      const lang = detectLanguage(clean);
+      if (lang !== language) switchLanguage(lang);
 
-      pending.forEach(releaseAttachment);
-      setPending([]);
-      setText('');
-      setSent(true);
-      setBusy(true);
-      setPlan(null);
+      setPhase('creating');
       setStages(initialStages());
+      setCreation(null);
+
+      const translator = tableTranslator(builtInTable(lang) || EN, EN);
+      const onStage = (id: CreationStageId, status: CreationStatus) => {
+        if (runId.current !== run) return;
+        setStages((previous) =>
+          previous.map((stage) => (stage.id === id ? { ...stage, status } : stage)),
+        );
+      };
 
       void (async () => {
-        const translator = tableTranslator(builtInTable(lang) || EN, EN);
-        const onStage = (id: StageId, status: StageStatus, detail?: string) => {
-          if (runId.current !== run) return;
-          setStages((previous) =>
-            previous.map((stage) =>
-              stage.id === id
-                ? { ...stage, status, detail: detail ?? stage.detail }
-                : stage,
-            ),
-          );
-        };
-
         try {
-          const generation = generateAcademyPlan({
-            request: requestText,
+          const result = await createCreation({
+            request: clean,
             language: lang,
             t: translator,
             onStage,
           });
-          const guard = new Promise<null>((resolve) =>
-            window.setTimeout(() => resolve(null), 22000),
-          );
-          const result = await Promise.race([generation, guard]);
           if (runId.current !== run) return;
-          if (!result) {
-            setError('error.title');
-            return;
-          }
-          setPlan(result);
+          setCreation(result);
+          setPhase('preview');
         } catch {
           if (runId.current !== run) return;
-          setError('error.title');
-        } finally {
-          if (runId.current === run) setBusy(false);
+          setError('create.error');
+          setStages(initialStages());
+          setPhase('workspace');
         }
       })();
     },
-    [phase, sent, busy, text, pending, language, t, switchLanguage],
+    [phase, request, language, switchLanguage],
   );
 
+  const docked = phase !== 'idle' && phase !== 'awakening';
+  const doneStages = stages.filter((stage) => stage.status === 'done').length;
+  const fill = Math.round((doneStages / STAGE_IDS.length) * 100);
   const rtl = isRtlLanguage(language);
 
   return (
@@ -304,324 +242,331 @@ export function CoachAcademy() {
       data-testid="coach-page"
       data-phase={phase}
       data-language={language}
-      data-sent={sent ? 'true' : 'false'}
       dir={rtl ? 'rtl' : 'ltr'}
       lang={language}
-      className={`relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#04070b] text-slate-100 antialiased ${rtl ? 'font-bilingual-rtl' : 'font-bilingual-ltr'}`}
+      className={`relative h-[100dvh] w-screen overflow-hidden bg-[#03050a] text-slate-100 antialiased select-none ${rtl ? 'font-bilingual-rtl' : 'font-bilingual-ltr'}`}
     >
-      <div aria-hidden="true" className="raw-silk-veil pointer-events-none absolute inset-0" />
+      {/* Layered environment: aurora light, a holo floor, grain and sparks */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <span className="aurora aurora-a" />
+        <span className="aurora aurora-b" />
+        <span className="aurora aurora-c" />
+        <span className="holo-grid" />
+        <span className="grain" />
+        {SPARKS.map((spark, index) => (
+          <span
+            key={index}
+            className="spark"
+            style={{
+              left: spark.left,
+              top: spark.top,
+              animationDelay: spark.delay,
+              animationDuration: spark.duration,
+            }}
+          />
+        ))}
+      </div>
 
-      {/* Top bar */}
-      <header className="safe-top relative z-30 flex flex-none items-center justify-between gap-2 px-3 pb-2 pt-3 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* Minimal top bar */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-40 flex items-center justify-between gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6">
+        <div className="pointer-events-auto flex min-w-0 items-center gap-2.5">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-cyan-200">
             <Sparkles className="h-4 w-4" />
           </span>
           <span className="flex min-w-0 flex-col leading-tight">
-            <span className="text-[10px] font-bold tracking-[0.3em] text-cyan-300/90">
+            <span className="text-[9.5px] font-bold tracking-[0.3em] text-cyan-300/85">
               AIGAMERIA
             </span>
-            <span dir="auto" className="truncate text-[12.5px] font-semibold text-white">
+            <span dir="auto" className="truncate text-[12px] font-semibold text-white/90">
               {t('brandSub')}
             </span>
           </span>
         </div>
 
         <span
-          data-testid="coach-language-badge"
-          className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10.5px] font-semibold text-slate-300"
+          data-testid="language-badge"
+          className="pointer-events-auto shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-slate-300"
         >
           {languageName(language)}
         </span>
       </header>
 
-      {/* Screen 1 — the entry */}
-      {phase === 'landing' && (
-        <section
-          data-testid="coach-landing"
-          className="animate-stage-enter relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center"
+      {/* The creation core: the one object at the centre of the entry screen */}
+      <div
+        data-testid="core-dock"
+        data-docked={docked ? 'true' : 'false'}
+        className={`core-dock ${docked ? 'is-docked' : ''}`}
+      >
+        <button
+          type="button"
+          data-testid="creation-core"
+          aria-label={t('core.aria')}
+          onClick={activate}
+          disabled={phase !== 'idle'}
+          className={`core ${phase === 'awakening' || phase === 'creating' ? 'is-awake' : ''}`}
         >
-          <h1
-            dir="auto"
-            className="font-display max-w-2xl text-[30px] leading-tight font-semibold text-white sm:text-[44px]"
-          >
-            {t('landing.title')}
-          </h1>
-          <p dir="auto" className="max-w-md text-[14px] leading-relaxed text-slate-300 sm:text-[15px]">
-            {t('landing.lead')}
+          <span className="core-halo" aria-hidden="true" />
+          <span className="core-orbit o1" aria-hidden="true" />
+          <span className="core-orbit o2" aria-hidden="true" />
+          <span className="core-orbit o3" aria-hidden="true" />
+          <span className="core-shell" aria-hidden="true">
+            <span className="core-crystal" aria-hidden="true" />
+            <span className="core-glint" aria-hidden="true" />
+          </span>
+          <span className="core-shard s1" aria-hidden="true" />
+          <span className="core-shard s2" aria-hidden="true" />
+          <span className="core-shard s3" aria-hidden="true" />
+          <span className="core-shard s4" aria-hidden="true" />
+          <span className="core-burst" aria-hidden="true" />
+        </button>
+        {phase === 'idle' && (
+          <p data-testid="core-hint" dir="auto" className="core-hint">
+            {t('core.hint')}
           </p>
-          <button
-            type="button"
-            data-testid="coach-enter"
-            onClick={enterAsk}
-            className="titanium-btn-primary inline-flex items-center gap-2 rounded-2xl px-6 py-3 text-[14px] font-bold text-white transition-transform active:scale-[0.98]"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span dir="auto">{t('landing.enter')}</span>
-          </button>
-          <p dir="auto" className="text-[11px] text-slate-500">{t('landing.hint')}</p>
-        </section>
-      )}
+        )}
+      </div>
 
-      {/* Screen 2 — one message; then the webview opens below */}
-      {phase === 'ask' && (
-        <main
-          data-testid="coach-ask"
-          className="relative z-10 flex min-h-0 flex-1 flex-col"
-        >
-          {!sent ? (
-            <section className="mx-auto flex w-full max-w-2xl min-h-0 flex-1 items-center justify-center px-3 pb-6 sm:px-6">
-              <form
-                onSubmit={handleSend}
-                data-testid="coach-composer"
-                className="vision-glass flex w-full flex-col gap-2 rounded-3xl p-2.5 sm:p-3"
-              >
-                {pending.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {pending.map((item) => (
-                      <div
-                        key={item.id}
-                        className="relative h-16 w-16 overflow-hidden rounded-xl border border-white/12 bg-black/40"
-                      >
-                        {item.kind === 'video' ? (
-                          <video
-                            src={item.url}
-                            muted
-                            playsInline
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <img
-                            src={item.url}
-                            alt={item.name}
-                            className="h-full w-full object-cover"
-                          />
-                        )}
-                        <button
-                          type="button"
-                          data-testid={`coach-remove-${item.id}`}
-                          aria-label={t('chat.remove')}
-                          onClick={() => removeAttachment(item)}
-                          className="absolute end-1 top-1 flex h-5 w-5 items-center justify-center rounded-full border border-white/20 bg-black/70 text-slate-100"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {error && (
-                  <p
-                    role="alert"
-                    data-testid="coach-error"
-                    dir="auto"
-                    className="px-2 text-[11.5px] font-semibold text-rose-300"
-                  >
-                    {t(error)}
-                  </p>
-                )}
-
-                <div className="flex items-end gap-1.5 rounded-[24px] border border-white/12 bg-black/30 p-1.5 focus-within:border-cyan-400/45">
-                  <input
-                    id="coach-image-input"
-                    data-testid="coach-image-input"
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="sr-only"
-                    onChange={handleImageChange}
-                  />
-                  <label
-                    htmlFor="coach-image-input"
-                    aria-label={t('chat.attachImage')}
-                    title={t('chat.attachImage')}
-                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-                  >
-                    <ImageIcon className="h-5 w-5" />
-                  </label>
-
-                  <input
-                    id="coach-video-input"
-                    data-testid="coach-video-input"
-                    type="file"
-                    accept="video/*"
-                    multiple
-                    className="sr-only"
-                    onChange={handleVideoChange}
-                  />
-                  <label
-                    htmlFor="coach-video-input"
-                    aria-label={t('chat.attachVideo')}
-                    title={t('chat.attachVideo')}
-                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-                  >
-                    <Video className="h-5 w-5" />
-                  </label>
-
-                  <textarea
-                    id="coach-input"
-                    ref={inputRef}
-                    data-testid="coach-input"
-                    value={text}
-                    onChange={(event) => {
-                      setText(event.target.value);
-                      if (error) setError('');
-                    }}
-                    rows={1}
-                    dir="auto"
-                    placeholder={t('chat.placeholder')}
-                    className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent px-1 py-2.5 text-[13.5px] leading-snug text-slate-100 outline-none placeholder:text-slate-500"
-                  />
-
-                  <button
-                    type="submit"
-                    data-testid="coach-send"
-                    disabled={busy || (!text.trim() && pending.length === 0)}
-                    aria-label={t('chat.send')}
-                    title={t('chat.send')}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-cyan-400 text-slate-950 shadow-[0_6px_18px_rgba(56,189,248,0.35)] transition-transform active:scale-95 disabled:opacity-40"
-                  >
-                    <ArrowUp className="h-5 w-5" />
-                  </button>
-                </div>
-
-                <p dir="auto" className="px-2 text-[10.5px] text-slate-500">
-                  {t('chat.hint')}
-                </p>
-              </form>
-            </section>
-          ) : (
-            /* Screen 3 — the webview opens from the bottom, live frontend */
-            <section
-              data-testid="coach-webview"
-              className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-2 pb-3 sm:px-4"
+      {/* The futuristic glass workspace that rises beneath the core */}
+      <section
+        data-testid="workspace"
+        data-open={docked ? 'true' : 'false'}
+        className={`workspace ${docked ? 'is-open' : ''}`}
+      >
+        <div className="workspace-sheet studio-scroll">
+          {phase === 'workspace' && (
+            <form
+              onSubmit={submit}
+              data-testid="creation-form"
+              className="animate-stage-enter flex flex-col gap-3"
             >
-              <div
-                data-testid="coach-box"
-                className="coach-box flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#070d18]/88 shadow-[0_22px_60px_rgba(0,4,14,0.55)]"
-              >
-                {/* the webview's own light bar */}
-                <div className="flex flex-none items-center justify-between gap-2 border-b border-white/8 bg-white/[0.03] px-3 py-2">
-                  <span aria-hidden="true" className="flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-rose-400/70" />
-                    <span className="h-2 w-2 rounded-full bg-amber-300/70" />
-                    <span className="h-2 w-2 rounded-full bg-emerald-400/70" />
-                  </span>
-                  <span
-                    dir="auto"
-                    className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300"
+              <header className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-bold tracking-[0.12em] text-cyan-100 uppercase">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span dir="auto">{t('engine.badge')}</span>
+                </span>
+                <span dir="auto" className="text-[10.5px] text-slate-400">
+                  {t('engine.standby')}
+                </span>
+              </header>
+
+              <label htmlFor="creation-input" className="block">
+                <span dir="auto" className="block text-[13px] font-semibold text-slate-100">
+                  {t('workspace.title')}
+                </span>
+                <textarea
+                  id="creation-input"
+                  ref={inputRef}
+                  data-testid="creation-input"
+                  value={request}
+                  onChange={(event) => {
+                    setRequest(event.target.value);
+                    if (error) setError('');
+                  }}
+                  rows={3}
+                  dir="auto"
+                  placeholder={t('workspace.placeholder')}
+                  className="mt-2 w-full resize-none rounded-2xl border border-white/12 bg-black/35 px-3.5 py-3 text-[13.5px] leading-relaxed text-slate-100 outline-none placeholder:text-slate-500 focus:border-cyan-400/45"
+                />
+              </label>
+
+              <div className="-mx-0.5 flex flex-wrap gap-1.5 px-0.5 pb-0.5">
+                {CHIP_KEYS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    data-testid={`creation-chip-${key.split('.').pop()}`}
+                    onClick={() => {
+                      setRequest(t(key));
+                      setError('');
+                      inputRef.current?.focus();
+                    }}
+                    className="shrink-0 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1.5 text-[11.5px] font-semibold text-slate-200 transition-colors hover:border-cyan-400/45 hover:bg-cyan-500/10 hover:text-white"
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
-                    {t('box.title')}
-                  </span>
-                  <span className="hidden font-mono text-[9.5px] text-slate-500 sm:inline">
-                    /coach/academy
-                  </span>
-                </div>
-
-                <div className="studio-scroll min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
-                  {!plan && (
-                    <div
-                      data-testid="coach-progress"
-                      aria-busy={busy ? 'true' : 'false'}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-400/30 bg-cyan-500/10">
-                          <span className="h-4 w-4 animate-spin rounded-full border-2 border-cyan-300/25 border-t-cyan-300" />
-                        </span>
-                        <div className="min-w-0">
-                          <p dir="auto" className="text-[13px] font-semibold text-white">
-                            {t('ai.receiving')}
-                          </p>
-                          <p dir="auto" className="text-[11px] leading-relaxed text-slate-400">
-                            {t('ai.receiving.lead')}
-                          </p>
-                        </div>
-                      </div>
-
-                      <ol className="mt-3 space-y-1.5">
-                        {stages.map((stage) => {
-                          const label = t(`stage.${stage.id}`);
-                          const active = stage.status === 'running';
-                          const done = stage.status === 'done';
-                          return (
-                            <li
-                              key={stage.id}
-                              data-testid={`coach-stage-${stage.id}`}
-                              data-status={stage.status}
-                              className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 ${
-                                done
-                                  ? 'border-emerald-300/25 bg-emerald-400/[0.06]'
-                                  : active
-                                    ? 'border-cyan-400/35 bg-cyan-500/[0.08]'
-                                    : 'border-white/8 bg-white/[0.02]'
-                              }`}
-                            >
-                              <span
-                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                                  done
-                                    ? 'border-emerald-300/50 bg-emerald-400/20 text-emerald-200'
-                                    : active
-                                      ? 'border-cyan-300/50 bg-cyan-400/15 text-cyan-200'
-                                      : 'border-white/15 text-slate-500'
-                                }`}
-                              >
-                                {done ? (
-                                  <span className="h-2 w-2 rounded-full bg-emerald-300" />
-                                ) : active ? (
-                                  <span className="h-2.5 w-2.5 animate-spin rounded-full border-[1.5px] border-cyan-200/30 border-t-cyan-100" />
-                                ) : (
-                                  <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
-                                )}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="flex flex-wrap items-center gap-2">
-                                  <span
-                                    dir="auto"
-                                    className={`text-[12.5px] font-semibold ${
-                                      done || active ? 'text-slate-100' : 'text-slate-400'
-                                    }`}
-                                  >
-                                    {label}
-                                  </span>
-                                  <span
-                                    dir="auto"
-                                    className="rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-slate-400 uppercase"
-                                  >
-                                    {t(`stage.${stage.status}`)}
-                                  </span>
-                                </span>
-                                {stage.detail && (
-                                  <span dir="auto" className="mt-0.5 block truncate text-[11px] text-slate-400">
-                                    {stage.detail}
-                                  </span>
-                                )}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </ol>
-
-                      {error && (
-                        <p
-                          role="alert"
-                          dir="auto"
-                          className="mt-2 text-[11.5px] font-semibold text-rose-300"
-                        >
-                          {t(error)}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {plan && <AcademyView plan={plan} t={t} />}
-                </div>
+                    <span dir="auto">{t(key)}</span>
+                  </button>
+                ))}
               </div>
-            </section>
+
+              {error && (
+                <p
+                  role="alert"
+                  data-testid="creation-error"
+                  dir="auto"
+                  className="text-[11.5px] font-semibold text-rose-300"
+                >
+                  {t(error)}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <span dir="auto" className="max-w-[52%] text-[10px] leading-relaxed text-slate-500">
+                  {t('preview.local')}
+                </span>
+                <button
+                  type="submit"
+                  data-testid="creation-submit"
+                  disabled={!request.trim()}
+                  className="titanium-btn-primary inline-flex shrink-0 items-center gap-2 rounded-2xl px-5 py-2.5 text-[13px] font-bold text-white transition-transform active:scale-[0.98] disabled:opacity-40"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                  <span dir="auto">{t('workspace.create')}</span>
+                </button>
+              </div>
+            </form>
           )}
-        </main>
-      )}
+
+          {phase === 'creating' && (
+            <div
+              data-testid="creation-progress"
+              aria-busy="true"
+              className="animate-stage-enter flex flex-col gap-3"
+            >
+              <header className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/[0.12] px-2.5 py-1 text-[10px] font-bold tracking-[0.12em] text-cyan-100 uppercase">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span dir="auto">{t('engine.badge')}</span>
+                </span>
+                <span dir="auto" className="text-[10.5px] font-semibold text-cyan-200">
+                  {t('engine.active')}
+                </span>
+              </header>
+
+              <p dir="auto" className="line-clamp-2 text-[12.5px] leading-relaxed text-slate-300">
+                {request}
+              </p>
+
+              <div className="beam" aria-hidden="true">
+                <span className="beam-fill" style={{ width: `${Math.max(8, fill)}%` }} />
+              </div>
+
+              <ol className="grid gap-1.5">
+                {stages.map((stage) => {
+                  const running = stage.status === 'running';
+                  const finished = stage.status === 'done';
+                  return (
+                    <li
+                      key={stage.id}
+                      data-testid={`creation-stage-${stage.id}`}
+                      data-status={stage.status}
+                      className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 ${
+                        finished
+                          ? 'border-emerald-300/25 bg-emerald-400/[0.06]'
+                          : running
+                            ? 'border-cyan-400/35 bg-cyan-500/[0.08]'
+                            : 'border-white/8 bg-white/[0.02]'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                          finished
+                            ? 'border-emerald-300/50 bg-emerald-400/20'
+                            : running
+                              ? 'border-cyan-300/50 bg-cyan-400/15'
+                              : 'border-white/15'
+                        }`}
+                      >
+                        {finished ? (
+                          <span className="h-2 w-2 rounded-full bg-emerald-300" />
+                        ) : running ? (
+                          <span className="h-2.5 w-2.5 animate-spin rounded-full border-[1.5px] border-cyan-200/30 border-t-cyan-100" />
+                        ) : (
+                          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+                        )}
+                      </span>
+                      <span
+                        dir="auto"
+                        className={`text-[12px] font-semibold ${
+                          finished || running ? 'text-slate-100' : 'text-slate-500'
+                        }`}
+                      >
+                        {t(STAGE_KEYS[stage.id])}
+                      </span>
+                      <span
+                        dir="auto"
+                        className="ms-auto rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-slate-400 uppercase"
+                      >
+                        {t(`stage.${stage.status}`)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
+
+          {phase === 'preview' && creation && (
+            <div data-testid="creation-preview" className="animate-stage-enter flex flex-col gap-3">
+              <header className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-[0.12em] uppercase"
+                    style={{
+                      borderColor: `${creation.accent}66`,
+                      backgroundColor: `${creation.accent}1f`,
+                      color: creation.accent,
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span dir="auto">{creation.title}</span>
+                  </span>
+                  <span dir="auto" className="truncate text-[12.5px] font-semibold text-white">
+                    {t('preview.title')}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="preview-close"
+                  aria-label={t('preview.close')}
+                  title={t('preview.close')}
+                  onClick={closePreview}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </header>
+
+              <div className="preview-frame">
+                <iframe
+                  data-testid="creation-iframe"
+                  title={t('preview.iframe')}
+                  sandbox=""
+                  referrerPolicy="no-referrer"
+                  srcDoc={creation.html}
+                  className="h-full w-full border-0 bg-[#03060b]"
+                />
+              </div>
+
+              <footer className="flex flex-wrap items-center justify-between gap-2">
+                <span dir="auto" className="text-[10.5px] leading-relaxed text-slate-500">
+                  {t('preview.local')}
+                </span>
+                <button
+                  type="button"
+                  data-testid="preview-new"
+                  onClick={closePreview}
+                  className="titanium-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[11.5px] font-semibold text-slate-100"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span dir="auto">{t('preview.new')}</span>
+                </button>
+              </footer>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <p className="sr-only" aria-live="polite">
+        {phase === 'idle'
+          ? t('core.hint')
+          : phase === 'awakening'
+            ? t('engine.active')
+            : phase === 'creating'
+              ? t('engine.active')
+              : phase === 'preview' && creation
+                ? `${t('preview.title')} — ${creation.title}`
+                : t('workspace.title')}
+      </p>
     </div>
   );
 }
