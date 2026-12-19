@@ -549,18 +549,22 @@ test.describe('the cinematic coach page', () => {
     expectClean(problems);
   });
 
-  test('a sports game strategy request becomes a Strategy Blueprint pitch', async ({ page }) => {
+  test('a sports game strategy request becomes a Strategy Blueprint map', async ({ page }) => {
     const problems = watch(page);
     const { shell, frame } = await create(page, 'استراتژی یک بازی ورزشی');
     await expect(shell).toHaveAttribute('data-language', 'fa');
-    await expect(frame.locator('[data-testid="tactics-pitch"]')).toBeVisible();
-    await expect(frame.locator('.player')).toHaveCount(11);
-    await expect(frame.locator('.formation-chip')).toHaveCount(4);
-    await expect(frame.locator('[data-formation-name]')).toContainText('۴-۳-۳');
-    await frame.locator('.formation-chip[data-formation="1"]').click();
-    await expect(frame.locator('[data-formation-name]')).toContainText('۴-۴-۲');
-    await expectGamingIntelligence(frame, 'آرایش');
-    await expectGamingIntelligence(frame, 'تحلیل تاکتیکی');
+    await expect(frame.locator('[data-testid="strategy-map"]')).toBeVisible();
+    await expect(frame.locator('.scenario-tab')).toHaveCount(3);
+    await expect(frame.locator('[data-strategy-steps] li')).toHaveCount(3);
+    await expect(frame.locator('[data-strengths] li')).toHaveCount(3);
+    await expect(frame.locator('[data-weaknesses] li')).toHaveCount(3);
+    await expect(frame.locator('[data-scenario-title]')).toHaveText('کنترل متعادل');
+    await frame.locator('.scenario-tab[data-scenario="aggressive"]').click();
+    await expect(frame.locator('[data-scenario-title]')).toHaveText('فشار تهاجمی');
+    await expect(frame.locator('[data-scenario-brief]')).toContainText('فشار زودهنگام');
+    await expect(frame.locator('[data-strategy-route]')).toHaveAttribute('d', /M90 320 C180 240/);
+    await expectGamingIntelligence(frame, 'نقشهٔ استراتژی');
+    await expectGamingIntelligence(frame, 'نقاط قوت و ضعف');
     expectClean(problems);
   });
 
@@ -580,6 +584,59 @@ test.describe('the cinematic coach page', () => {
     await expect(firstObjective).toHaveAttribute('aria-pressed', 'false');
     await expectGamingIntelligence(frame, 'شرح مأموریت');
     await expectGamingIntelligence(frame, 'اهداف');
+    expectClean(problems);
+  });
+
+  test('a game comparison request becomes a Gaming Comparison with a live verdict', async ({
+    page,
+  }) => {
+    const problems = watch(page);
+    const { frame } = await create(page, 'مقایسه بازی‌ها');
+    await expect(frame.locator('[data-testid="game-comparison"]')).toBeVisible();
+    await expect(frame.locator('.game-card')).toHaveCount(2);
+    await expect(frame.locator('.compare-cover')).toHaveCount(2);
+    await expect(frame.locator('.metric-tab')).toHaveCount(4);
+    await expect(frame.locator('.metric-row')).toHaveCount(4);
+    await frame.locator('.metric-tab[data-category="visuals"]').click();
+    await expect(frame.locator('.metric-row')).toHaveCount(4);
+    await expect(frame.locator('[data-metric-rows]')).toContainText('جهت هنری');
+    await frame.locator('.pick-btn[data-pick="b"]').click();
+    await expect(frame.locator('.game-card[data-game="b"]')).toHaveClass(/is-winner/);
+    await expect(frame.locator('[data-verdict-text]')).toContainText('افسانه‌های شب‌گرد');
+    await expectGamingIntelligence(frame, 'مقایسهٔ تخصصی بازی‌ها');
+    await expectGamingIntelligence(frame, 'نقاط قوت');
+    expectClean(problems);
+  });
+
+  test('a tutorial request becomes an Interactive Tutorial with visual steps', async ({ page }) => {
+    const problems = watch(page);
+    const { frame } = await create(page, 'آموزش بازی');
+    await expect(frame.locator('[data-testid="gaming-tutorial"]')).toBeVisible();
+    await expect(frame.locator('.step-tab')).toHaveCount(4);
+    await expect(frame.locator('[data-testid="tutorial-stage"]')).toBeVisible();
+    await expect(frame.locator('[data-step-title]')).toHaveText('اصول را بخوان');
+    await expect(frame.locator('[data-progress-label]')).toContainText('0 از ۴');
+    await frame.locator('[data-next]').click();
+    await expect(frame.locator('[data-step-title]')).toHaveText('کنترل‌ها را تنظیم کن');
+    await frame.locator('[data-done]').click();
+    await expect(frame.locator('[data-done]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(frame.locator('[data-progress-label]')).toContainText('1 از ۴');
+    await frame.locator('.step-tab[data-step="drill"]').click();
+    await expect(frame.locator('[data-step-title]')).toHaveText('حرکت اصلی را تمرین کن');
+    await expect(frame.locator('[data-tip-text]')).toContainText('پانزده دقیقه');
+    await expectGamingIntelligence(frame, 'آموزش تعاملی گیمینگ');
+    await expectGamingIntelligence(frame, 'مراحل');
+    expectClean(problems);
+  });
+
+  test('a recognised game tints the intelligence output with its own palette', async ({ page }) => {
+    const problems = watch(page);
+    const { frame } = await create(page, 'تحلیل اسلحه Valorant');
+    await expect(frame.locator('[data-testid="weapon-stage"]')).toBeVisible();
+    expect(
+      await frame.locator('html').evaluate((node) => getComputedStyle(node).getPropertyValue('--accent').trim()),
+    ).toBe('#ff4655');
+    await expectGamingIntelligence(frame, 'تحلیل تخصصی اسلحه');
     expectClean(problems);
   });
 });

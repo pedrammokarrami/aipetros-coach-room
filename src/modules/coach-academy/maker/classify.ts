@@ -22,6 +22,9 @@ export type ScenarioId =
   | 'shooter-tactics'
   | 'weapon-intel'
   | 'mission-guide'
+  | 'strategy-map'
+  | 'game-comparison'
+  | 'gaming-tutorial'
   | 'pause-menu'
   | 'racing-garage'
   | 'tactical-map'
@@ -74,9 +77,24 @@ const SCENARIOS: Array<{
     pattern: /\b(weapon\s+(analysis|intelligence|guide|profile|stats)|gun\s+(analysis|guide)|rifle\s+(analysis|guide)|loadout\s+analysis|weapon\s+compare)\b|تحلیل\s*(اسلحه|سلاح)|راهنمای\s*(اسلحه|سلاح|تفنگ)|(اسلحه|سلاح|تفنگ)(\s*(تحلیل|راهنما|مشخصات))?|weapon/i,
   },
   {
+    id: 'game-comparison',
+    label: ['Gaming Comparison', 'مقایسهٔ بازی‌ها'],
+    pattern: /\b(game\s+comparison|compare\s+(two\s+)?games?|games?\s+comparison|versus|game\s+vs\s+game|comparison\s+table)\b|مقایسه\s*(بازی|گیمینگ)|مقایسهٔ?\s*بازی|مقایسه|compare/i,
+  },
+  {
+    id: 'strategy-map',
+    label: ['Strategy Blueprint', 'نقشهٔ استراتژی'],
+    pattern: /\b(strategy\s+(map|blueprint|guide|plan|analysis)|game\s+strategy|strategy\s+game|sports?\s+strategy)\b|نقشهٔ?\s*استراتژی|استراتژی|برنامه\s*استراتژی|نقشه\s*استراتژی/i,
+  },
+  {
     id: 'mission-guide',
     label: ['Mission Intelligence', 'اطلاعات مأموریت'],
     pattern: /\b(mission\s+(guide|briefing|intelligence|walkthrough|plan)|walkthrough|mission\s+route)\b|راهنمای\s*مأموریت|شرح\s*مأموریت|مأموریت|مرحله|کمپین/i,
+  },
+  {
+    id: 'gaming-tutorial',
+    label: ['Interactive Tutorial', 'آموزش تعاملی'],
+    pattern: /\b(interactive\s+tutorial|gaming\s+tutorial|game\s+tutorial|tutorial|teach\s+me|how\s+to\s+play|step\s+by\s+step\s+guide)\b|آموزش\s*(تعاملی|بازی|گیمینگ)?|آموزش|راهنمای\s*آموزشی/i,
   },
   {
     id: 'shooter-tactics',
@@ -141,6 +159,9 @@ const TEMPLATE_FOR: Record<ScenarioId, TemplateKey> = {
   'shooter-tactics': 'fps-shooter',
   'weapon-intel': 'fps-shooter',
   'mission-guide': 'tactical-strategy',
+  'strategy-map': 'tactical-strategy',
+  'game-comparison': 'cinematic-story',
+  'gaming-tutorial': 'simulation-dashboard',
   'pause-menu': 'simulation-dashboard',
   'racing-garage': 'racing-telemetry',
   'tactical-map': 'fps-shooter',
@@ -163,6 +184,9 @@ const KIND_FOR: Record<ScenarioId, CreationKind> = {
   'shooter-tactics': 'interface',
   'weapon-intel': 'interface',
   'mission-guide': 'interface',
+  'strategy-map': 'interface',
+  'game-comparison': 'interface',
+  'gaming-tutorial': 'interface',
   'pause-menu': 'interface',
   'racing-garage': 'interface',
   'tactical-map': 'interface',
@@ -185,6 +209,9 @@ const INTENT_FOR: Record<ScenarioId, CreationIntent> = {
   'shooter-tactics': 'interface',
   'weapon-intel': 'interface',
   'mission-guide': 'interface',
+  'strategy-map': 'interface',
+  'game-comparison': 'interface',
+  'gaming-tutorial': 'interface',
   'pause-menu': 'interface',
   'racing-garage': 'interface',
   'tactical-map': 'interface',
@@ -208,6 +235,18 @@ const GAME_NAMES: Array<[RegExp, string]> = [
   [/\b(need\s+for\s+speed|\bnfs\b)\b/i, 'Need for Speed'],
   [/\btomb\s+raider\b/i, 'Tomb Raider'],
   [/\bmax\s+payne\b/i, 'Max Payne'],
+  [/\bminecraft\b/i, 'Minecraft'],
+  [/\bvalorant\b/i, 'Valorant'],
+  [/\bfortnite\b/i, 'Fortnite'],
+  [/\b(league\s+of\s+legends|lol)\b/i, 'League of Legends'],
+  [/\bdota\s?2\b/i, 'Dota 2'],
+  [/\bcyberpunk\b/i, 'Cyberpunk 2077'],
+  [/\b(elden\s+ring|dark\s+souls)\b/i, 'Elden Ring'],
+  [/\boverwatch\b/i, 'Overwatch 2'],
+  [/\bapex\s+legends\b/i, 'Apex Legends'],
+  [/\brocket\s+league\b/i, 'Rocket League'],
+  [/\bforza\b/i, 'Forza'],
+  [/\b(genshin\s+impact|roblox)\b/i, 'Genshin Impact'],
 ];
 
 function cleanTopic(request: string, isFa: boolean): string {
