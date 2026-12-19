@@ -22,7 +22,7 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import { ArrowUp, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Maximize2, Minimize2, Sparkles, X } from 'lucide-react';
 import {
   createCreation,
   type CreationResult,
@@ -89,6 +89,7 @@ export function CoachAcademy() {
   const [request, setRequest] = useState('');
   const [stages, setStages] = useState<StageState[]>(initialStages);
   const [creation, setCreation] = useState<CreationResult | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState('');
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -163,23 +164,28 @@ export function CoachAcademy() {
     runId.current += 1;
     setCreation(null);
     setError('');
+    setExpanded(false);
     setStages(initialStages());
     setRequest('');
     setPhase('workspace');
     window.setTimeout(() => inputRef.current?.focus(), 480);
   }, []);
 
-  // Esc closes the live preview and returns to the workspace.
+  // Esc leaves the expanded preview first, then closes the live preview.
   useEffect(() => {
     if (phase !== 'preview') return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
+      if (expanded) {
+        setExpanded(false);
+        return;
+      }
       closePreview();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, closePreview]);
+  }, [phase, expanded, closePreview]);
 
   const submit = useCallback(
     (event?: FormEvent<HTMLFormElement>) => {
@@ -244,7 +250,7 @@ export function CoachAcademy() {
       data-language={language}
       dir={rtl ? 'rtl' : 'ltr'}
       lang={language}
-      className={`relative h-[100dvh] w-screen overflow-hidden bg-[#03050a] text-slate-100 antialiased select-none ${rtl ? 'font-bilingual-rtl' : 'font-bilingual-ltr'}`}
+      className={`coach-page relative h-[100dvh] w-screen overflow-hidden bg-[#03050a] text-slate-100 antialiased select-none ${rtl ? 'font-bilingual-rtl' : 'font-bilingual-ltr'}`}
     >
       {/* Layered environment: aurora light, a holo floor, grain and sparks */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
@@ -495,8 +501,12 @@ export function CoachAcademy() {
           )}
 
           {phase === 'preview' && creation && (
-            <div data-testid="creation-preview" className="animate-stage-enter flex flex-col gap-3">
-              <header className="flex items-center justify-between gap-2">
+            <div
+              data-testid="creation-preview"
+              data-expanded={expanded ? 'true' : 'false'}
+              className="preview-shell animate-stage-enter"
+            >
+              <header className="preview-bar">
                 <div className="flex min-w-0 items-center gap-2">
                   <span
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold tracking-[0.12em] uppercase"
@@ -514,31 +524,45 @@ export function CoachAcademy() {
                   </span>
                 </div>
 
-                <button
-                  type="button"
-                  data-testid="preview-close"
-                  aria-label={t('preview.close')}
-                  title={t('preview.close')}
-                  onClick={closePreview}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="preview-expand"
+                    aria-pressed={expanded}
+                    aria-label={t(expanded ? 'preview.collapse' : 'preview.expand')}
+                    title={t(expanded ? 'preview.collapse' : 'preview.expand')}
+                    onClick={() => setExpanded((value) => !value)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+                  >
+                    {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="preview-close"
+                    aria-label={t('preview.close')}
+                    title={t('preview.close')}
+                    onClick={closePreview}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-slate-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </header>
 
               <div className="preview-frame">
                 <iframe
                   data-testid="creation-iframe"
                   title={t('preview.iframe')}
-                  sandbox=""
+                  sandbox="allow-scripts"
                   referrerPolicy="no-referrer"
                   srcDoc={creation.html}
+                  scrolling="auto"
                   className="h-full w-full border-0 bg-[#03060b]"
                 />
               </div>
 
-              <footer className="flex flex-wrap items-center justify-between gap-2">
-                <span dir="auto" className="text-[10.5px] leading-relaxed text-slate-500">
+              <footer className="preview-foot">
+                <span dir="auto" className="text-[10.5px] leading-relaxed text-slate-400">
                   {t('preview.local')}
                 </span>
                 <button

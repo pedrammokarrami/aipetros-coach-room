@@ -1,0 +1,81 @@
+name: coach acceptance
+
+# The coach page acceptance suite, run against the published preview in real
+# browsers: desktop Chrome, an iPhone 15 Pro Max profile and a Pixel 7 profile.
+# Each test creates a real creation from a gaming prompt and checks the
+# generated interface inside the sandboxed iframe.
+
+on:
+  push:
+    branches:
+      - 'feat/creation-quality-and-preview'
+    paths:
+      - 'tests/**'
+      - 'playwright.coach.config.js'
+      - 'src/modules/coach-academy/**'
+      - '.github/workflows/coach-acceptance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  accept:
+    name: the coach page, live in a real browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Wait for the preview to answer
+        env:
+          COACH_URL: https://aipetros-game-coaching-room-uyhb--preview.freemilk.app
+        run: |
+          node -e '
+            const url = (process.env.COACH_URL || "https://aipetros-game-coaching-room-uyhb--preview.freemilk.app").replace(/\/+$/, "");
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            (async () => {
+              for (let attempt = 0; attempt < 12; attempt += 1) {
+                try {
+                  const answer = await fetch(url + "/?live=" + Date.now());
+                  const text = await answer.text();
+                  if (answer.ok && text.includes("AIGAMERIA")) {
+                    console.log("the preview answers with the app");
+                    return;
+                  }
+                  console.log("waiting for the preview", answer.status);
+                } catch (error) {
+                  console.log("waiting for the preview", String(error.message || error));
+                }
+                await sleep(5000);
+              }
+              console.log("the preview did not answer with the app root");
+            })();
+          '
+
+      - name: The coach acceptance suite
+        env:
+          COACH_URL: https://aipetros-game-coaching-room-uyhb--preview.freemilk.app
+        run: npx playwright test -c playwright.coach.config.js
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-acceptance
+          path: coach-report
+          if-no-files-found: warn
