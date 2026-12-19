@@ -82,6 +82,60 @@ async function expectLargePreview(page, shell, iframe) {
 }
 
 test.describe('the cinematic coach page', () => {
+  test('the creation workspace speaks the language of an AI gaming agent', async ({ page }) => {
+    const problems = watch(page);
+    await page.goto('/');
+    await expect(page).toHaveTitle(/Petros/);
+    const shell = page.locator('[data-testid="coach-page"]');
+    await page.locator('[data-testid="creation-core"]').click();
+    await expect(shell).toHaveAttribute('data-phase', 'workspace', { timeout: 8000 });
+
+    const input = page.locator('[data-testid="creation-input"]');
+    await expect(input).toBeVisible();
+    const placeholder = await input.getAttribute('placeholder');
+    expect(placeholder).toContain('AI Gaming Agent');
+    expect(placeholder).toContain('gaming');
+    expect(placeholder).not.toMatch(/website|HTML\/CSS|visual concept/i);
+
+    const chips = page.locator('[data-testid^="creation-chip-"]');
+    await expect(chips).toHaveCount(5);
+    const labels = await chips.allInnerTexts();
+    const all = labels.join(' | ');
+    expect(all).toContain('🎮 Discover new games');
+    expect(all).toContain('🤖 Create an AI Gaming Agent');
+    expect(all).toContain('🕹️ Design a gaming experience');
+    expect(all).toContain('🧠 Build a game strategy with AI');
+    expect(all).toContain('🏆 Create a gaming challenge');
+    for (const generic of [
+      'Generate a website',
+      'Create an image',
+      'Design a game interface',
+      'Build an HTML/CSS experience',
+      'Generate a visual concept',
+    ]) {
+      expect(all).not.toContain(generic);
+    }
+
+    for (let index = 0; index < labels.length; index += 1) {
+      await chips.nth(index).click();
+      await expect(input).toHaveValue(labels[index]);
+    }
+    await input.fill('');
+    await expect(input).toHaveAttribute('placeholder', placeholder);
+
+    const overflow = await page.evaluate(() => {
+      const field = document.querySelector('[data-testid="creation-input"]');
+      const sheet = field ? field.closest('.workspace-sheet') : null;
+      return {
+        pageX: document.documentElement.scrollWidth - window.innerWidth,
+        sheetX: sheet ? sheet.scrollWidth - sheet.clientWidth : 0,
+      };
+    });
+    expect(overflow.pageX).toBeLessThanOrEqual(1);
+    expect(overflow.sheetX).toBeLessThanOrEqual(1);
+    expectClean(problems);
+  });
+
   test('the preview fills the viewport, scrolls itself and expands', async ({ page }) => {
     const problems = watch(page);
     const { shell, iframe, frame } = await create(page, 'Create a FIFA football tactics editor');
