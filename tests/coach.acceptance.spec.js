@@ -561,7 +561,7 @@ test.describe('the cinematic coach page', () => {
     await expect(frame.locator('[data-scenario-title]')).toHaveText('کنترل متعادل');
     await frame.locator('.scenario-tab[data-scenario="aggressive"]').click();
     await expect(frame.locator('[data-scenario-title]')).toHaveText('فشار تهاجمی');
-    await expect(frame.locator('[data-scenario-brief]')).toContainText('فشار زودهنگام');
+    await expect(frame.locator('[data-scenario-brief]')).toContainText('زود شروع کن');
     await expect(frame.locator('[data-strategy-route]')).toHaveAttribute('d', /M90 320 C180 240/);
     await expectGamingIntelligence(frame, 'نقشهٔ استراتژی');
     await expectGamingIntelligence(frame, 'نقاط قوت و ضعف');
