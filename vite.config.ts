@@ -10,13 +10,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /**
  * Heavy optional art that must not travel in the built bundle.
  *
- * Every room in `DOMAIN_ROOM_SUITES` is built procedurally first
- * (`buildRoomArchitecture` in multiRoomBuilder) and the Blender `.glb` is only
- * swapped in when it arrives, so a missing room mesh degrades to the fully
- * modelled procedural room instead of breaking. Serving them from `public/`
- * in development still works; they are simply skipped in `dist`.
+ * The coach page no longer renders 3D controller models, HDRIs, store posters
+ * or the Draco decoder, so they stay out of `dist`: publishing a site from the
+ * build output keeps the app well under the 100 MB published-site limit.
  */
-const BUILD_ONLY_EXCLUDED_ASSET_DIRS = ['models/rooms'];
+const BUILD_ONLY_EXCLUDED_ASSET_DIRS = ['models', 'hdri', 'draco', 'posters', 'models/rooms'];
 
 export default defineConfig(() => {
   return {
