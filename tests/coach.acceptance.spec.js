@@ -60,6 +60,15 @@ async function create(page, prompt) {
 
 async function expectLargePreview(page, shell, iframe) {
   const viewport = page.viewportSize();
+  await expect
+    .poll(
+      async () => {
+        const box = await page.locator('.workspace-sheet').boundingBox();
+        return box ? Math.round(box.height) : 0;
+      },
+      { timeout: 6000 },
+    )
+    .toBeGreaterThanOrEqual(viewport.height - 2);
   const sheet = await page.locator('.workspace-sheet').boundingBox();
   const box = await iframe.boundingBox();
   expect(sheet, 'the sheet fills the viewport').not.toBeNull();
@@ -339,6 +348,8 @@ test.describe('the cinematic coach page', () => {
     if (await navToggle.isVisible()) {
       await navToggle.click();
       await expect(frame.locator('[data-nav]')).toBeVisible();
+      await navToggle.click();
+      await expect(frame.locator('[data-nav]')).not.toHaveClass(/is-open/);
     }
 
     await frame.locator('.filter-chip[data-filter="Racing"]').click();
