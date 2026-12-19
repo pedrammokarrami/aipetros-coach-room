@@ -403,7 +403,7 @@ test.describe('the cinematic coach page', () => {
 
   test('the Persian creation is right-to-left inside the same large preview', async ({ page }) => {
     const problems = watch(page);
-    const { shell, iframe, frame } = await create(page, 'یک وب‌سایت برای تاکتیک فوتبال بساز');
+    const { shell, iframe, frame } = await create(page, 'یک ویرایشگر تاکتیک فوتبال بساز');
     await expectLargePreview(page, shell, iframe);
     await expect(shell).toHaveAttribute('data-language', 'fa');
     await expect(shell).toHaveAttribute('dir', 'rtl');
