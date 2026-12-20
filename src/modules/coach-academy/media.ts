@@ -16,7 +16,7 @@ import type { Translator } from './strings';
 
 export type MediaKind = 'image' | 'video';
 export type MediaOrientation = 'landscape' | 'portrait' | 'square';
-export type MediaHint = 'field' | 'menu' | 'night' | 'daylight' | 'fast' | 'still' | 'portrait' | 'landscape';
+export type MediaHint = 'field' | 'menu' | 'fast' | 'still' | 'portrait' | 'landscape';
 
 export interface MediaAnalysis {
   kind: MediaKind;
@@ -233,9 +233,9 @@ function buildHints(
   orientation: MediaOrientation,
 ): MediaHint[] {
   const hints: MediaHint[] = [];
+  // Light and dark are already shown as the light fact; the hints name what
+  // else the pixels show: a field, a menu, motion, a still frame or framing.
   if (colorShare.green > 0.22) hints.push('field');
-  if (brightness < 0.28) hints.push('night');
-  else if (brightness > 0.68) hints.push('daylight');
   if (motion !== null) {
     if (motion > 0.16) hints.push('fast');
     else if (motion < 0.04) hints.push('still');
