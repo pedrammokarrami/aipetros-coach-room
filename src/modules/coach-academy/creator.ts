@@ -45,6 +45,12 @@ import {
 } from './maker/scenes/misc';
 import type { Translator } from './strings';
 import { isRtlLanguage, normalizeLanguage } from './language';
+import {
+  MEDIA_INSIGHTS_CSS,
+  mediaInsightsHtml,
+  mediaPalette,
+  type MediaAnalysis,
+} from './media';
 
 export type CreationKind = 'website' | 'image' | 'interface' | 'experience' | 'concept' | 'explainer';
 export type CreationStageId = 'understanding' | 'scene' | 'materialize' | 'ready';
@@ -59,6 +65,7 @@ export interface CreationResult {
   dir: 'rtl' | 'ltr';
   html: string;
   accent: string;
+  analysis: MediaAnalysis | null;
   demo: true;
 }
 
@@ -67,6 +74,7 @@ export interface CreateRequest {
   language: string;
   t: Translator;
   onStage?: (id: CreationStageId, status: CreationStatus) => void;
+  media?: MediaAnalysis | null;
 }
 
 export function classifyCreation(request: string, language = 'en'): CreationKind {
@@ -159,10 +167,12 @@ export async function createCreation({
   language,
   t,
   onStage,
+  media,
 }: CreateRequest): Promise<CreationResult> {
   const clean = request.trim();
   const lang = normalizeLanguage(language);
   const dir: 'rtl' | 'ltr' = isRtlLanguage(lang) ? 'rtl' : 'ltr';
+  const analyzed = media ?? null;
 
   onStage?.('understanding', 'running');
   const plan = await planCreation(clean, lang);
@@ -175,10 +185,16 @@ export async function createCreation({
   onStage?.('scene', 'running');
   const design = designFor(plan.templateKey, plan.isFa);
   const scene = renderScene(plan.scenario, plan, design);
-  const palette: Palette = { ...scene.palette, ...(GAME_THEMES[plan.game] || {}) };
+  const basePalette: Palette = { ...scene.palette, ...(GAME_THEMES[plan.game] || {}) };
+  // The photo or video was read first; the colours it shows lead the answer's
+  // palette instead of the scene's own colours.
+  const palette: Palette = analyzed && analyzed.readable
+    ? { ...basePalette, ...mediaPalette(analyzed) }
+    : basePalette;
   onStage?.('scene', 'done');
 
   onStage?.('materialize', 'running');
+  const insight = analyzed ? mediaInsightsHtml(analyzed, t) : '';
   const html = documentHtml({
     lang,
     dir,
@@ -186,8 +202,8 @@ export async function createCreation({
     creation: plan.scenario,
     palette,
     design,
-    css: scene.output.css,
-    body: scene.output.body,
+    css: analyzed ? `${scene.output.css}\n${MEDIA_INSIGHTS_CSS}` : scene.output.css,
+    body: analyzed ? `${insight}\n${scene.output.body}` : scene.output.body,
     script: scene.output.script,
   });
   await wait(420);
@@ -209,6 +225,7 @@ export async function createCreation({
     dir,
     html,
     accent: palette.accent,
+    analysis: analyzed,
     demo: true,
   };
 }

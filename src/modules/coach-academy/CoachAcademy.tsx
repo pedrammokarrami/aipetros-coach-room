@@ -22,13 +22,20 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import { ArrowUp, Maximize2, Minimize2, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Maximize2, Minimize2, Paperclip, Sparkles, X } from 'lucide-react';
 import {
   createCreation,
   type CreationResult,
   type CreationStageId,
   type CreationStatus,
 } from './creator';
+import {
+  analyzeMediaFile,
+  mediaKindOf,
+  readMedia,
+  type MediaAnalysis,
+  type MediaKind,
+} from './media';
 import {
   CHROME_KEYS,
   EN,
@@ -50,6 +57,75 @@ type Phase = 'idle' | 'awakening' | 'workspace' | 'creating' | 'preview';
 interface StageState {
   id: CreationStageId;
   status: CreationStatus;
+}
+
+interface AttachedMedia {
+  id: string;
+  file: File;
+  kind: MediaKind;
+  name: string;
+  url: string;
+}
+
+function MediaReadingView({
+  analysis,
+  t,
+}: {
+  analysis: MediaAnalysis;
+  t: Translator;
+}) {
+  const reading = readMedia(analysis, t);
+  const facts = [
+    reading.kindLabel,
+    reading.sizeLabel,
+    reading.lengthLabel,
+    reading.brightnessLabel,
+    reading.motionLabel,
+  ].filter(Boolean);
+  return (
+    <>
+      {facts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {facts.map((fact) => (
+            <span
+              key={fact}
+              className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-semibold text-slate-200"
+            >
+              {fact}
+            </span>
+          ))}
+          {reading.colors.length > 0 && (
+            <span
+              data-testid="media-swatches"
+              aria-label={t('media.insight.colors')}
+              className="ms-auto inline-flex gap-1"
+            >
+              {reading.colors.map((color) => (
+                <span
+                  key={color}
+                  title={color}
+                  className="h-4 w-4 rounded-md border border-white/20"
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+      {reading.hints.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {reading.hints.map((hint) => (
+            <span
+              key={hint}
+              className="rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-100"
+            >
+              {hint}
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }
 
 const STAGE_IDS: CreationStageId[] = ['understanding', 'scene', 'materialize', 'ready'];
@@ -91,8 +167,14 @@ export function CoachAcademy() {
   const [creation, setCreation] = useState<CreationResult | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState('');
+  const [media, setMedia] = useState<AttachedMedia | null>(null);
+  const [analysis, setAnalysis] = useState<MediaAnalysis | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRun = useRef(0);
+  const mediaUrl = useRef('');
   const runId = useRef(0);
   const langRun = useRef(0);
 
@@ -126,6 +208,63 @@ export function CoachAcademy() {
       document.title = `AI Petros — ${t('brandSub')}`;
     }
   }, [t]);
+
+  // A photo or video is read before the answer: the reading stays on the page
+  // and travels with the creation. Leaving the page releases its preview URL.
+  const clearMedia = useCallback(() => {
+    mediaRun.current += 1;
+    if (mediaUrl.current) {
+      URL.revokeObjectURL(mediaUrl.current);
+      mediaUrl.current = '';
+    }
+    setMedia(null);
+    setAnalysis(null);
+    setAnalyzing(false);
+    if (mediaInputRef.current) mediaInputRef.current.value = '';
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (mediaUrl.current) URL.revokeObjectURL(mediaUrl.current);
+    },
+    [],
+  );
+
+  const attachMedia = useCallback((file: File | null | undefined) => {
+    if (!file) return;
+    const kind = mediaKindOf(file);
+    if (!kind) {
+      setError('media.unsupported');
+      return;
+    }
+    if (mediaUrl.current) URL.revokeObjectURL(mediaUrl.current);
+    const url = URL.createObjectURL(file);
+    mediaUrl.current = url;
+    mediaRun.current += 1;
+    const run = mediaRun.current;
+    setMedia({
+      id: `${Date.now()}-${file.name}`,
+      file,
+      kind,
+      name: file.name,
+      url,
+    });
+    setAnalysis(null);
+    setAnalyzing(true);
+    setError('');
+    void (async () => {
+      try {
+        const result = await analyzeMediaFile(file);
+        if (mediaRun.current !== run) return;
+        setAnalysis(result);
+      } catch {
+        if (mediaRun.current !== run) return;
+        setAnalysis(null);
+      } finally {
+        if (mediaRun.current === run) setAnalyzing(false);
+      }
+    })();
+  }, []);
 
   // A device language with no built-in table is translated once on open so
   // even the first screen speaks the visitor's language.
@@ -167,9 +306,10 @@ export function CoachAcademy() {
     setExpanded(false);
     setStages(initialStages());
     setRequest('');
+    clearMedia();
     setPhase('workspace');
     window.setTimeout(() => inputRef.current?.focus(), 480);
-  }, []);
+  }, [clearMedia]);
 
   // Esc leaves the expanded preview first, then closes the live preview.
   useEffect(() => {
@@ -192,7 +332,7 @@ export function CoachAcademy() {
       event?.preventDefault();
       if (phase !== 'workspace') return;
       const clean = request.trim();
-      if (!clean) {
+      if (!clean && !media) {
         setError('workspace.empty');
         return;
       }
@@ -201,7 +341,7 @@ export function CoachAcademy() {
       runId.current = run;
       setError('');
 
-      const lang = detectLanguage(clean);
+      const lang = clean ? detectLanguage(clean) : language;
       if (lang !== language) switchLanguage(lang);
 
       setPhase('creating');
@@ -209,6 +349,7 @@ export function CoachAcademy() {
       setCreation(null);
 
       const translator = tableTranslator(builtInTable(lang) || EN, EN);
+      const prompt = clean || translator('media.request');
       const onStage = (id: CreationStageId, status: CreationStatus) => {
         if (runId.current !== run) return;
         setStages((previous) =>
@@ -218,11 +359,22 @@ export function CoachAcademy() {
 
       void (async () => {
         try {
+          // A photo or video is read before the answer. When the reading is not
+          // ready yet it is awaited here, while the request stage is shown.
+          let reading = analysis;
+          if (media && (!reading || analyzing)) {
+            onStage('understanding', 'running');
+            reading = await analyzeMediaFile(media.file);
+            if (runId.current !== run) return;
+            setAnalysis(reading);
+            setAnalyzing(false);
+          }
           const result = await createCreation({
-            request: clean,
+            request: prompt,
             language: lang,
             t: translator,
             onStage,
+            media: reading,
           });
           if (runId.current !== run) return;
           setCreation(result);
@@ -235,7 +387,7 @@ export function CoachAcademy() {
         }
       })();
     },
-    [phase, request, language, switchLanguage],
+    [phase, request, media, analysis, analyzing, language, switchLanguage],
   );
 
   const docked = phase !== 'idle' && phase !== 'awakening';
@@ -375,6 +527,104 @@ export function CoachAcademy() {
                 />
               </label>
 
+              {/* A photo or video of the game: attached, then read before the answer */}
+              <div className="flex flex-col gap-2">
+                <div className="-mx-0.5 flex flex-wrap items-center gap-2 px-0.5">
+                  <input
+                    ref={mediaInputRef}
+                    type="file"
+                    accept="image/*,video/*"
+                    data-testid="media-input"
+                    aria-label={t('media.addAria')}
+                    className="sr-only"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      attachMedia(file);
+                      event.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    data-testid="media-add"
+                    aria-label={t('media.addAria')}
+                    onClick={() => mediaInputRef.current?.click()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/10 px-3 py-1.5 text-[11.5px] font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/20 hover:text-white"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                    <span dir="auto">{t('media.add')}</span>
+                  </button>
+                  {media && (
+                    <div
+                      data-testid="media-chip"
+                      data-kind={media.kind}
+                      className="flex min-w-0 items-center gap-2 rounded-2xl border border-white/12 bg-white/[0.04] p-1 pe-2"
+                    >
+                      {media.kind === 'image' ? (
+                        <img
+                          src={media.url}
+                          alt=""
+                          className="h-8 w-8 shrink-0 rounded-xl object-cover"
+                        />
+                      ) : (
+                        <video
+                          src={media.url}
+                          muted
+                          playsInline
+                          className="h-8 w-8 shrink-0 rounded-xl object-cover"
+                        />
+                      )}
+                      <span className="flex min-w-0 flex-col leading-tight">
+                        <span className="text-[9.5px] font-bold tracking-[0.1em] text-cyan-200 uppercase">
+                          {t(media.kind === 'video' ? 'media.video' : 'media.image')}
+                        </span>
+                        <span dir="auto" className="max-w-[130px] truncate text-[11px] text-slate-200">
+                          {media.name}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="media-remove"
+                        aria-label={t('media.remove')}
+                        onClick={clearMedia}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-slate-300 transition-colors hover:bg-white/[0.12] hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {media && (
+                  <div
+                    data-testid="media-analysis"
+                    data-ready={analysis && !analyzing ? 'true' : 'false'}
+                    data-kind={media.kind}
+                    data-readable={analysis ? (analysis.readable ? 'true' : 'false') : 'false'}
+                    className="flex flex-col gap-2 rounded-2xl border border-cyan-400/25 bg-cyan-500/[0.05] px-3 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        dir="auto"
+                        className="text-[10px] font-bold tracking-[0.12em] text-cyan-200 uppercase"
+                      >
+                        {t('media.insight.title')}
+                      </span>
+                      <span
+                        data-testid="media-status"
+                        dir="auto"
+                        className="text-[10px] font-semibold text-slate-300"
+                      >
+                        {analyzing
+                          ? t('media.analysing')
+                          : analysis
+                            ? t(analysis.readable ? 'media.analysed' : 'media.unreadable')
+                            : t('media.unreadable')}
+                      </span>
+                    </div>
+                    {analysis && <MediaReadingView analysis={analysis} t={t} />}
+                  </div>
+                )}
+              </div>
+
               <div className="-mx-0.5 flex flex-wrap gap-1.5 px-0.5 pb-0.5">
                 {CHIP_KEYS.map((key) => (
                   <button
@@ -411,7 +661,7 @@ export function CoachAcademy() {
                 <button
                   type="submit"
                   data-testid="creation-submit"
-                  disabled={!request.trim()}
+                  disabled={!request.trim() && !media}
                   className="titanium-btn-primary inline-flex shrink-0 items-center gap-2 rounded-2xl px-5 py-2.5 text-[13px] font-bold text-white transition-transform active:scale-[0.98] disabled:opacity-40"
                 >
                   <ArrowUp className="h-4 w-4" />
@@ -438,8 +688,24 @@ export function CoachAcademy() {
               </header>
 
               <p dir="auto" className="line-clamp-2 text-[12.5px] leading-relaxed text-slate-300">
-                {request}
+                {request.trim() || t('media.request')}
               </p>
+
+              {media && analysis && (
+                <div
+                  data-testid="creating-analysis"
+                  data-readable={analysis.readable ? 'true' : 'false'}
+                  className="flex flex-col gap-2 rounded-2xl border border-cyan-400/25 bg-cyan-500/[0.05] px-3 py-2"
+                >
+                  <span
+                    dir="auto"
+                    className="text-[10px] font-bold tracking-[0.12em] text-cyan-200 uppercase"
+                  >
+                    {t(analysis.readable ? 'media.insight.before' : 'media.unreadable')}
+                  </span>
+                  <MediaReadingView analysis={analysis} t={t} />
+                </div>
+              )}
 
               <div className="beam" aria-hidden="true">
                 <span className="beam-fill" style={{ width: `${Math.max(8, fill)}%` }} />
@@ -548,6 +814,26 @@ export function CoachAcademy() {
                   </button>
                 </div>
               </header>
+
+              {creation.analysis && (
+                <div
+                  data-testid="preview-analysis"
+                  data-readable={creation.analysis.readable ? 'true' : 'false'}
+                  className="mx-2.5 mb-2 flex shrink-0 flex-col gap-2 rounded-2xl border border-cyan-400/25 bg-cyan-500/[0.06] px-3 py-2 sm:mx-4"
+                >
+                  <span
+                    dir="auto"
+                    className="text-[10px] font-bold tracking-[0.12em] text-cyan-200 uppercase"
+                  >
+                    {t(
+                      creation.analysis.readable
+                        ? 'media.insight.before'
+                        : 'media.unreadable',
+                    )}
+                  </span>
+                  <MediaReadingView analysis={creation.analysis} t={t} />
+                </div>
+              )}
 
               <div className="preview-frame">
                 <iframe
