@@ -1,0 +1,29 @@
+name: catalog-integrity
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    name: the games catalog and its platforms
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend-aigameria
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend-aigameria/requirements.txt
+      - name: the dependencies
+        run: pip install -r requirements.txt
+      - name: every module parses
+        run: python -m compileall -q app
+      - name: the platform table, the duplicate merge and the live answer
+        run: pytest -q tests/test_catalog_integrity.py

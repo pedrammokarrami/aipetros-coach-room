@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import config, cache as cache_mod
+from . import config, cache as cache_mod, catalog_integrity
 from .db import get_db
 from .seed_data import MOBILE_PC_CATALOG, STORY_CATALOG, SEED_COMBOS, SEED_GAMES, SEED_TOPICS
 
@@ -128,6 +128,12 @@ def run_sync() -> dict[str, int]:
     for c in SEED_COMBOS:
         changed["combos"] += 1 if _upsert_combo(c) else 0
     db.commit()
+    # One game is one game, on its own platforms: the duplicate rows the
+    # catalog carried are merged into their canonical id and every row gets
+    # the platforms it really shipped on. Idempotent, so a restart changes
+    # nothing when the catalog is already clean.
+    integrity = catalog_integrity.reconcile(db)
+    changed["integrity"] = sum(integrity.values())
     # Disk hygiene: expired cache sweep.
     swept = cache_mod.sweep_expired()
     log.info("sync done: %s (expired cache entries swept: %s)", changed, swept)

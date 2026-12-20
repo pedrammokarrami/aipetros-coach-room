@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 
-from . import avatars, cache, config, isolation, menu_api, puzzles, screen_analyze, training_ingest
+from . import avatars, cache, catalog_integrity, config, isolation, menu_api, puzzles, screen_analyze, training_ingest
 from .db import get_db
 
 router = APIRouter(prefix="/api/v1")
@@ -77,7 +77,13 @@ def list_games(
     items = []
     for row in rows:
         d = dict(row)
-        platforms = json.loads(d.get("platforms") or '["pc"]')
+        # A game stored under a second id is the same game: only its canonical
+        # record is listed, so no screen can show it twice.
+        if d["game_id"] in catalog_integrity.CANONICAL_IDS:
+            continue
+        raw_platforms = d.get("platforms")
+        platforms = json.loads(raw_platforms or '["pc"]') if isinstance(raw_platforms, str) else (raw_platforms or ["pc"])
+        platforms = [str(one).lower() for one in platforms]
         if genre and d.get("genre", "unknown") != genre.lower():
             continue
         if platform and platform.lower() not in platforms:
@@ -88,7 +94,7 @@ def list_games(
             "name": name,
             "realm": d["realm"],
             "genre": d.get("genre", "unknown"),
-            "platforms": json.loads(d.get("platforms") or '["pc"]') if isinstance(d.get("platforms"), str) else (d.get("platforms") or ["pc"]),
+            "platforms": platforms,
             "rating_label": d["rating_label_en"] if lang == "en" else isolation.sanitize_en_text(d["rating_label_en"]),
             "rating_value": d["rating_value"],
             "accent_color": d["accent_color"],
