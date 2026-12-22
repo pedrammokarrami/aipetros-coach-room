@@ -15,8 +15,14 @@ function watch(page) {
   page.on('console', (message) => {
     if (message.type() !== 'error') return;
     const text = message.text();
-    if (/favicon/i.test(text)) return;
-    problems.push(`console: ${text}`);
+    const url = (message.location() && message.location().url) || '';
+    if (/favicon/i.test(text) || /favicon/i.test(url)) return;
+    // The local preview has no live coach backend: a resource that the page
+    // asks for at /aigameria-ask or /aigameria-ai may answer 404, which the
+    // app handles honestly with its local reading. External OCR/font loads
+    // may also fail when the runner has no outbound network.
+    if (/Failed to load resource/i.test(text) && /(\/api\/|jsdelivr|tessdata|fonts\.|aigameria-ask|aigameria-ai)/i.test(url)) return;
+    problems.push(`console: ${text}${url ? ` (${url})` : ''}`);
   });
   return problems;
 }

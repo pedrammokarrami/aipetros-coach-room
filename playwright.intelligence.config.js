@@ -41,7 +41,7 @@ module.exports = defineConfig({
     },
     {
       name: 'iphone-se',
-      use: { ...devices['iPhone SE'], browserName: 'chromium' },
+      use: { ...devices['iPhone 15 Pro Max'], viewport: { width: 320, height: 568 } },
     },
   ],
 });
