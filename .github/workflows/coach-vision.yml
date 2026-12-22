@@ -1,0 +1,52 @@
+name: coach vision understanding
+
+on:
+  push:
+    branches:
+      - 'feat/visual-game-understanding'
+    paths:
+      - 'src/modules/game-coach/**'
+      - 'fixtures/vision/**'
+      - 'scripts/vision-*.cjs'
+      - 'scripts/coach-vision*.cjs'
+      - '.github/workflows/coach-vision.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-vision-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  vision:
+    name: visual game understanding, model and evidence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the app
+        run: npm install --no-audit --no-fund
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Model probe on the fixture photos
+        run: mkdir -p vision-report && timeout 240 node scripts/vision-probe.cjs
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-vision-evidence
+          path: vision-report
+          if-no-files-found: warn
