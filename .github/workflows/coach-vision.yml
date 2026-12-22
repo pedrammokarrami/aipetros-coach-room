@@ -1,12 +1,21 @@
 name: coach vision understanding
 
+# Build this repository, run the Game Coach unit suite (Mission 05 + the
+# Visual Intelligence tests), check the built bundle carries the workspace,
+# fetch the Apache-2.0 RT-DETRv2 r18vd int8 ONNX model, run the model probe,
+# generate the vision fixtures and their independent ground truth BEFORE any
+# model run, then walk the real Vision Lab in Chromium: the six-genre
+# benchmark, the cross-device acceptance (desktop, tablet, Pixel 5,
+# iPhone 15 Pro Max, iPhone SE emulation) and the Mission 05 acceptance and
+# benchmark on the coach page, keeping every evidence file as an artifact.
+
 on:
   push:
     branches:
       - 'feat/visual-game-understanding'
       - 'feat/visual-understanding'
     paths:
-      - 'src/modules/game-coach/**'
+      - 'src/**'
       - 'fixtures/vision/**'
       - 'scripts/vision-*.cjs'
       - 'scripts/coach-vision*.cjs'
@@ -36,10 +45,11 @@ jobs:
       - name: Install the app
         run: npm install --no-audit --no-fund
 
-      - name: Install Playwright
-        run: |
-          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
-          npx playwright install --with-deps chromium
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Unit suite for the Game Coach and visual intelligence
+        run: npx tsx --test src/modules/game-coach/*.test.ts
 
       - name: Fetch the Apache-2.0 RT-DETRv2 r18vd int8 ONNX model
         run: |
@@ -52,13 +62,97 @@ jobs:
           curl -fsSL --retry 3 -o "$dir/onnx/model_quantized.onnx" "$base/onnx/model_quantized.onnx"
           ls -la "$dir" "$dir/onnx"
 
-      - name: Model probe on the fixture photos
-        run: mkdir -p vision-report && timeout 240 node scripts/vision-probe.cjs
+      - name: Build the app
+        run: npm run build
 
-      - name: Keep the evidence
+      - name: Put the fetched model next to the built app for the local preview
+        run: |
+          set -euo pipefail
+          mkdir -p dist/models
+          cp -r public/models/. dist/models/
+          ls -la dist/models/onnx-community/rtdetr_v2_r18vd-ONNX/onnx
+
+      - name: The built bundle carries the vision workspace
+        run: |
+          set -euo pipefail
+          ls dist
+          grep -q 'Game Coaching Academy' dist/index.html
+          for marker in coach-page creation-core media-insights media-add screenshot-surface; do
+            grep -rq "$marker" dist/assets || { echo "the built bundle misses $marker"; exit 1; }
+          done
+          for marker in vision-lab rtdetr-v2-r18vd-int8 vision-frames-json vision-state-json 'Visual Intelligence Lab'; do
+            grep -rq "$marker" dist/assets || { echo "the built bundle misses $marker"; exit 1; }
+          done
+          ls -la dist/models/onnx-community/rtdetr_v2_r18vd-ONNX/onnx
+          echo 'the built bundle carries the Game Coach workspace and the Vision Lab'
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Model probe on the fixture photos
+        run: mkdir -p vision-report && timeout 300 node scripts/vision-probe.cjs
+
+      - name: Serve the built app
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > preview.log 2>&1 &
+          node -e '
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            (async () => {
+              for (let attempt = 0; attempt < 25; attempt += 1) {
+                try {
+                  const answer = await fetch("http://127.0.0.1:4173/");
+                  const text = await answer.text();
+                  if (answer.ok && text.includes("AIGAMERIA")) {
+                    console.log("the local preview answers");
+                    return;
+                  }
+                  console.log("waiting for the local preview", answer.status);
+                } catch (error) {
+                  console.log("waiting for the local preview", String(error.message || error));
+                }
+                await sleep(1000);
+              }
+              console.log("the local preview did not answer");
+            })();
+          '
+
+      - name: Generate the vision fixtures and the ground truth before any model run
+        run: timeout 300 node scripts/coach-vision-fixtures.cjs
+
+      - name: Visual intelligence benchmark against the independent ground truth
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/benchmark && timeout 1200 node scripts/coach-vision-benchmark.cjs
+
+      - name: Visual intelligence acceptance at every device profile
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/acceptance && timeout 1500 node scripts/coach-vision.cjs
+
+      - name: Mission 05 Game Coach acceptance suite
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p coach-report && timeout 600 node scripts/coach-acceptance.cjs
+
+      - name: Mission 05 six-genre screenshot benchmark
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p coach-report/benchmark && timeout 600 node scripts/coach-benchmark.cjs
+
+      - name: Keep the vision evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coach-vision-evidence
           path: vision-report
+          if-no-files-found: warn
+
+      - name: Keep the Mission 05 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-mission05-evidence
+          path: coach-report
           if-no-files-found: warn

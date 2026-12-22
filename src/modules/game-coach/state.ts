@@ -29,7 +29,12 @@ import type {
   Rect,
   ScreenshotRead,
   StateChange,
+  StateConflict,
+  VisionDetection,
+  VisionFrameResult,
+  VisionSummary,
 } from './types';
+import { isReliableDetection, visionStateFields } from './vision';
 
 const RESOURCE_NAMES = [
   'ammo',
@@ -190,11 +195,18 @@ function ammoStatus(metrics: GameStateMetrics): string {
 }
 
 /**
- * Reads the measured state from the OCR lines of one screenshot. Only lines
- * the OCR actually read are parsed; every value keeps the line's confidence
- * and box, and every missing field is named in `unknowns`.
+ * Reads the measured state from the OCR lines of one screenshot and, when a
+ * visual frame reading is given, from the vision detections, tracks and
+ * temporal changes too. Only measured values enter the state; every field
+ * keeps its source, confidence and timestamp, an OCR/vision conflict is
+ * recorded without one replacing the other, and every missing field is named
+ * in `unknowns`.
  */
-export function readGameState(read: ScreenshotRead | null, match: GameMatch): GameState {
+export function readGameState(
+  read: ScreenshotRead | null,
+  match: GameMatch,
+  vision?: VisionFrameResult | null,
+): GameState {
   const nowIso = new Date().toISOString();
   const readAt = read ? isoTime(read.createdAt) || nowIso : nowIso;
   const fields: GameStateField[] = [];
@@ -315,6 +327,66 @@ export function readGameState(read: ScreenshotRead | null, match: GameMatch): Ga
     push('game', match.game.name, match.confidence, 'game-match');
   }
 
+  const conflicts: StateConflict[] = [];
+  let visionSummary: VisionSummary | undefined;
+  let visionFieldKeys = new Set<GameStateKey>();
+  if (vision) {
+    visionSummary = {
+      status: vision.status,
+      model: vision.model,
+      modelLicense: vision.modelLicense,
+      error: vision.error,
+      frameIndex: vision.frameIndex,
+      timestamp: vision.timestamp,
+      latencyMs: vision.latencyMs,
+      memoryMb: vision.memoryMb ?? null,
+      detections: vision.detections,
+      tracks: vision.tracks,
+      changes: vision.changes,
+      frameDiff: vision.frameDiff,
+      sceneChange: vision.sceneChange,
+    };
+    if (vision.status === 'ready') {
+      const vFields = visionStateFields({
+        status: vision.status,
+        detections: vision.detections,
+        tracks: vision.tracks,
+        changes: vision.changes,
+        timestamp: vision.timestamp,
+        model: vision.model,
+      });
+      for (const field of vFields) {
+        const id = `${field.key}:${field.value.toLowerCase()}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        fields.push(field);
+        visionFieldKeys.add(field.key);
+      }
+      const enemyDetections: VisionDetection[] = vision.detections.filter(
+        (detection) => detection.className === 'enemy' && isReliableDetection(detection),
+      );
+      const teammateDetections: VisionDetection[] = vision.detections.filter(
+        (detection) => detection.className === 'teammate' && isReliableDetection(detection),
+      );
+      if (metrics.enemies !== undefined && metrics.enemies !== enemyDetections.length) {
+        conflicts.push({
+          key: 'visibleEnemies',
+          ocr: `${metrics.enemies} enemies`,
+          vision: `${enemyDetections.length} enemies`,
+          note: 'OCR and vision disagree on the enemy count; both values are kept and neither replaces the other.',
+        });
+      }
+      if (metrics.teammates !== undefined && metrics.teammates !== teammateDetections.length) {
+        conflicts.push({
+          key: 'visibleTeammates',
+          ocr: `${metrics.teammates} teammates`,
+          vision: `${teammateDetections.length} teammates`,
+          note: 'OCR and vision disagree on the teammate count; both values are kept and neither replaces the other.',
+        });
+      }
+    }
+  }
+
   const keys = new Set(fields.map((field) => field.key));
   if (!keys.has('objective')) unknowns.push('objective');
   if (!keys.has('health')) unknowns.push('health');
@@ -325,14 +397,31 @@ export function readGameState(read: ScreenshotRead | null, match: GameMatch): Ga
   if (!keys.has('visibleTeammates')) unknowns.push('visibleTeammates');
   if (!match.game) unknowns.push('game');
   else if (match.needsConfirmation) unknowns.push('game-unconfirmed');
+  if (vision) {
+    if (vision.status === 'ready') {
+      if (!visionFieldKeys.has('weapons')) unknowns.push('weapons');
+      if (!visionFieldKeys.has('pickups')) unknowns.push('pickups');
+      if (!visionFieldKeys.has('vehicles')) unknowns.push('vehicles');
+      if (!visionFieldKeys.has('player')) unknowns.push('player');
+      if (!visionFieldKeys.has('environment')) unknowns.push('environment');
+    } else {
+      unknowns.push('vision-unavailable');
+    }
+  }
 
-  const summary = fields
-    .filter((field) => field.key !== 'game')
-    .map((field) => `${field.key}: ${field.value}`)
-    .join('; ');
+  const summary = clip(
+    fields
+      .filter((field) => field.key !== 'game')
+      .map((field) => `${field.key}: ${field.value}`)
+      .join('; '),
+    520,
+  );
   const hudFields = fields.filter((field) => field.source === 'ocr' || field.source === 'derived');
   let confidence: GameState['confidence'] = 'low';
   if (ocrReadable && hudFields.length > 0) confidence = 'medium';
+  if (vision?.status === 'ready' && visionFieldKeys.size > 0 && confidence === 'low') {
+    confidence = 'medium';
+  }
   if (
     ocrReadable &&
     match.game &&
@@ -352,6 +441,8 @@ export function readGameState(read: ScreenshotRead | null, match: GameMatch): Ga
     confidence,
     unknowns,
     gameName: match.game?.name || '',
+    vision: visionSummary,
+    conflicts,
   };
 }
 

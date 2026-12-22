@@ -181,6 +181,122 @@ export interface VideoGuide {
   thumbnail: string;
 }
 
+export type VisionClass =
+  | 'player'
+  | 'enemy'
+  | 'teammate'
+  | 'person'
+  | 'weapon'
+  | 'health-item'
+  | 'ammo-pickup'
+  | 'interactive-object'
+  | 'objective'
+  | 'vehicle'
+  | 'environment-object';
+
+export type VisionVisibility = 'visible' | 'partial' | 'occluded' | 'unknown';
+
+export interface VisionDetection {
+  id: string;
+  className: VisionClass;
+  cocoClass: string;
+  box: Rect;
+  confidence: number;
+  timestamp: string;
+  trackId: string | null;
+  source: 'model' | 'cue';
+  model: string;
+  visibility: VisionVisibility;
+  frameIndex: number;
+  /** Confirmed by a second signal (marker cue or persistence across frames). */
+  verified: boolean;
+  marker?: string;
+}
+
+export interface VisionTrackFrame {
+  frame: number;
+  box: Rect;
+  confidence: number;
+  timestamp: string;
+}
+
+export interface VisionTrack {
+  id: string;
+  className: VisionClass;
+  firstFrame: number;
+  lastFrame: number;
+  frames: VisionTrackFrame[];
+  state: 'active' | 'occluded' | 'lost' | 'exited';
+  missed: number;
+  seenFrames: number;
+  continuity: number;
+  displacement: number;
+  movement: { dx: number; dy: number; speed: number } | null;
+}
+
+export type SceneChangeKind =
+  | 'entered'
+  | 'exited'
+  | 'moved'
+  | 'occluded'
+  | 'disappeared'
+  | 'environment-change';
+
+export interface SceneChangeEvent {
+  kind: SceneChangeKind;
+  subject: string;
+  detail: string;
+  confidence: number;
+  timestamp: string;
+  frameIndex: number;
+}
+
+export interface VisionFrameResult {
+  frameIndex: number;
+  timestamp: string;
+  status: 'ready' | 'unavailable';
+  error?: string;
+  model: string;
+  modelLicense: string;
+  latencyMs: number;
+  loadMs?: number;
+  detections: VisionDetection[];
+  tracks: VisionTrack[];
+  changes: SceneChangeEvent[];
+  frameDiff: number;
+  sceneChange: boolean;
+  memoryMb?: number | null;
+}
+
+export interface StateConflict {
+  key: string;
+  ocr: string;
+  vision: string;
+  note: string;
+}
+
+export interface VisionSummary {
+  status: 'ready' | 'unavailable';
+  model: string;
+  modelLicense: string;
+  error?: string;
+  frameIndex: number;
+  timestamp: string;
+  latencyMs: number;
+  memoryMb?: number | null;
+  detections: VisionDetection[];
+  tracks: VisionTrack[];
+  changes: SceneChangeEvent[];
+  frameDiff: number;
+  sceneChange: boolean;
+}
+
+export interface VisionInputFrame {
+  imageData?: ImageData | null;
+  width?: number;
+  height?: number;
+}
+
 export type GameStateKey =
   | 'game'
   | 'objective'
@@ -190,15 +306,23 @@ export type GameStateKey =
   | 'score'
   | 'playerStatus'
   | 'visibleEnemies'
-  | 'visibleTeammates';
+  | 'visibleTeammates'
+  | 'player'
+  | 'weapons'
+  | 'pickups'
+  | 'vehicles'
+  | 'environment'
+  | 'tracking'
+  | 'temporal';
 
 export interface GameStateField {
   key: GameStateKey;
   value: string;
   confidence: number;
-  source: 'ocr' | 'pixel' | 'game-match' | 'derived';
+  source: 'ocr' | 'pixel' | 'game-match' | 'derived' | 'vision' | 'tracking' | 'temporal';
   at: string;
   confirmed: boolean;
+  verified?: boolean;
   box?: Rect;
 }
 
@@ -221,6 +345,8 @@ export interface GameState {
   confidence: 'high' | 'medium' | 'low';
   unknowns: string[];
   gameName: string;
+  vision?: VisionSummary;
+  conflicts?: StateConflict[];
 }
 
 export interface StateChange {
