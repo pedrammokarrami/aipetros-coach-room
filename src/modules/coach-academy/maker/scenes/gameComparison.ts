@@ -24,7 +24,12 @@ const PALETTE: Palette = {
   line: 'rgba(255,255,255,.1)',
 };
 
-const CATEGORIES = [
+const CATEGORIES: Array<{
+  id: string;
+  en: string;
+  fa: string;
+  rows: Array<[string, string, number, number]>;
+}> = [
   {
     id: 'gameplay',
     en: 'Gameplay',
@@ -231,7 +236,7 @@ h2{font-family:var(--display);font-size:20px;line-height:1.1}
     b: { name: isFa ? GAME_B.fa : GAME_B.en },
   })};
   var COPY = ${JSON.stringify({
-    verdict: (name) => name + pick(isFa, ' leads this comparison', ' در این مقایسه جلوتر است'),
+    verdict: (name: string) => name + pick(isFa, ' leads this comparison', ' در این مقایسه جلوتر است'),
   })};
   var tabs = Array.prototype.slice.call(document.querySelectorAll('.metric-tab'));
   var rows = document.querySelector('[data-metric-rows]');

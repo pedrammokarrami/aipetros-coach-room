@@ -142,19 +142,29 @@ export function renderTacticalMap(plan: CreationPlan, _design: DesignSystem): Sc
 
   let planResult: any = null;
   try {
-    planResult = buildDailyPlan({ ratings: { clicking: 4, tracking: 2, movement: 3 }, minutes: 30, knowledge });
+    planResult = (buildDailyPlan as (args: Record<string, unknown>) => unknown)({
+      ratings: { clicking: 4, tracking: 2, movement: 3 },
+      minutes: 30,
+      knowledge,
+    });
   } catch {
     planResult = null;
   }
   let sensitivity: any = null;
   try {
-    sensitivity = recommendSensitivity({ roleId: 'rifler', dpi: 800, knowledge });
+    sensitivity = (recommendSensitivity as (args: Record<string, unknown>) => unknown)({
+      roleId: 'rifler',
+      dpi: 800,
+      knowledge,
+    });
   } catch {
     sensitivity = null;
   }
   let crosshair: any = null;
   try {
-    crosshair = crosshairConfig('static', { knowledge });
+    crosshair = (crosshairConfig as (styleId: string, args: Record<string, unknown>) => unknown)('static', {
+      knowledge,
+    });
   } catch {
     crosshair = null;
   }

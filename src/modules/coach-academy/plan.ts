@@ -17,6 +17,7 @@ import {
   fetchCoachTopic,
   fetchGameDetail,
   fetchGamesCatalog,
+  resolveApiUrl,
 } from '../../services/aigameriaApi';
 import {
   resolveLocalizedText,

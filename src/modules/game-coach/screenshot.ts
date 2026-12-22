@@ -6,13 +6,13 @@
  * readable but bounded canvas. Every detection is mapped back to normalised
  * coordinates of the original image.
  */
-import { analyzeMediaFile, mediaKindOf, type MediaAnalysis } from '../coach-academy/media';
+import { analyzeMediaFile, mediaKindOf, type MediaAnalysis, type MediaHint } from '../coach-academy/media';
 import { buildPalette } from '../coach-academy/media';
 import type { Palette } from '../coach-academy/maker/core';
 import { runOcr } from './ocr';
 import { analyzePixels, candidateDetections } from './pixel-analysis';
 import { keywordsOf, objectiveLineOf, ocrDetections } from './signals';
-import type { Detection, GameRecord, MediaHint, ScreenshotRead } from './types';
+import type { Detection, GameRecord, ScreenshotRead } from './types';
 
 export const FALLBACK_PALETTE: Palette = {
   bg: '#03050a',
