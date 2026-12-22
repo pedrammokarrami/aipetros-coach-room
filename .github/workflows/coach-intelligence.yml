@@ -1,0 +1,114 @@
+name: coach intelligence acceptance
+
+# Build this repository, run the Game Intelligence unit suite, check the built
+# bundle carries the workspace strings the deploy reads back, then walk the
+# real screenshot journey in Chromium at desktop, tablet, Android, iPhone 15
+# Pro Max and iPhone SE sizes, score six HUD genres against authored ground
+# truth, and check the HUD packet reaches the live production coach, changes
+# its answer and is handled honestly on timeout, retry and abort.
+
+on:
+  push:
+    branches:
+      - 'feat/game-intelligence-coach'
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/coach-acceptance.cjs'
+      - 'scripts/coach-benchmark.cjs'
+      - 'scripts/coach-live-ai.ts'
+      - 'playwright.intelligence.config.js'
+      - '.github/workflows/coach-intelligence.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-intelligence-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  accept:
+    name: the Game Coach workspace, built and tested
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the app
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Unit suite for the intelligence engine
+        run: npx tsx --test src/modules/game-coach/*.test.ts
+
+      - name: Build the app
+        run: npm run build
+
+      - name: The built bundle carries the workspace the deploy reads back
+        run: |
+          set -euo pipefail
+          ls dist
+          grep -q 'Game Coaching Academy' dist/index.html
+          for marker in coach-page creation-core media-insights media-add screenshot-surface; do
+            grep -rq "$marker" dist/assets || { echo "the built bundle misses $marker"; exit 1; }
+          done
+          echo 'the built bundle carries the Game Coach workspace'
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Serve the built app
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > preview.log 2>&1 &
+          node -e '
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            (async () => {
+              for (let attempt = 0; attempt < 25; attempt += 1) {
+                try {
+                  const answer = await fetch("http://127.0.0.1:4173/");
+                  const text = await answer.text();
+                  if (answer.ok && text.includes("AIGAMERIA")) {
+                    console.log("the local preview answers");
+                    return;
+                  }
+                  console.log("waiting for the local preview", answer.status);
+                } catch (error) {
+                  console.log("waiting for the local preview", String(error.message || error));
+                }
+                await sleep(1000);
+              }
+              console.log("the local preview did not answer");
+            })();
+          '
+
+      - name: The Game Coach acceptance suite
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p coach-report && timeout 300 node scripts/coach-acceptance.cjs
+
+      - name: The six-genre screenshot benchmark
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p coach-report/benchmark && timeout 300 node scripts/coach-benchmark.cjs
+
+      - name: The production live coach, end to end
+        run: timeout 240 npx tsx scripts/coach-live-ai.ts
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-intelligence-evidence
+          path: coach-report
+          if-no-files-found: warn
