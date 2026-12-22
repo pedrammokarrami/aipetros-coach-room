@@ -75,7 +75,7 @@ function evidenceOf(read: ScreenshotRead | null): string[] {
   if (read.ocr.lines.length > 0) {
     evidence.push(
       `OCR (${read.ocr.engine}): ${read.ocr.lines
-        .slice(0, 6)
+        .slice(0, 8)
         .map((line) => `"${line.text}" (${Math.round(line.confidence * 100)}%)`)
         .join(', ')}`,
     );
@@ -160,11 +160,11 @@ function localSections(params: {
         pick(
           language,
           `OCR text read: ${screenshot.ocr.lines
-            .slice(0, 5)
+            .slice(0, 8)
             .map((line) => `"${line.text}"`)
             .join(', ')}.`,
           `متن OCR خوانده‌شده: ${screenshot.ocr.lines
-            .slice(0, 5)
+            .slice(0, 8)
             .map((line) => `"${line.text}"`)
             .join('، ')}.`,
         ),
