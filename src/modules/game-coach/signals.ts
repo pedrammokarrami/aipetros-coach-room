@@ -80,8 +80,8 @@ export function classifyOcrText(
       detail: `OCR read "${text}"; it contains the objective word "${word}".`,
     };
   }
-  if (/\b\d{1,2}:\d{2}\b/.test(text) || /\b(\d{1,2}:)?\d{2}:\d{2}\b/.test(text)) {
-    const matched = (text.match(/\b(?:\d{1,2}:)?\d{2}:\d{2}\b/) || ['time'])[0];
+  if (/\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/.test(text)) {
+    const matched = (text.match(/\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/) || ['time'])[0];
     return {
       kind: 'timer',
       matched,

@@ -63,7 +63,13 @@ export function buildCoachPrompt(params: {
     `Screen facts: ${screenshot ? clip(screenshot.facts.join(' '), 320) : 'no screenshot'}`,
     `OCR text read from the screenshot: ${ocrSummary(screenshot)}`,
     `Detected elements (normalised coordinates): ${detectionSummary(screenshot)}`,
-    `Objective text read by OCR: ${screenshot?.objectiveText ? `"${clip(screenshot.objectiveText, 120)}"` : 'not read'}`,
+    `Objective text read by OCR: ${
+      screenshot &&
+      (screenshot.ocr.status === 'native' || screenshot.ocr.status === 'tesseract') &&
+      screenshot.objectiveText
+        ? `"${clip(screenshot.objectiveText, 120)}"`
+        : 'not read'
+    }`,
   ].join('\n');
   const tail =
     '\nRules: Use only the OCR/detected evidence and known game knowledge. Never invent an enemy position, door, mission name or stage layout the evidence does not show. Give concrete steps that refer to the visible HUD text or region. If the screenshot is insufficient, say exactly what is missing and ask one specific question. Include real sources when available.';

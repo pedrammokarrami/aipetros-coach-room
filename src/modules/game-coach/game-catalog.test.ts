@@ -14,7 +14,7 @@ test('a game typed in the message is matched and the matched alias is named', ()
   assert.equal(match.game!.id, 'cs2');
   assert.equal(match.matchedBy, 'text');
   assert.ok(match.confidence >= 0.62);
-  assert.ok(match.reason.includes('Counter-Strike 2') || match.reason.includes('matched'));
+  assert.ok(/counter-strike 2/i.test(match.reason) || /matched/i.test(match.reason));
 });
 
 test('an OCR game name matches without any typed game name', () => {
