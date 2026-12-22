@@ -10,7 +10,7 @@
  * something is not proven by the image it is listed under uncertainties
  * instead of being presented as fact.
  */
-import { translateTexts } from '../modules/coach-academy/translate';
+import { translateTexts } from '../coach-academy/translate';
 import { askLiveCoach, type LiveCoachPayload } from './coach-api';
 import { buildCoachPrompt, followUpQuestions } from './prompt';
 import { readGameState, compareStates, reviewDecision, stateSummary } from './state';
