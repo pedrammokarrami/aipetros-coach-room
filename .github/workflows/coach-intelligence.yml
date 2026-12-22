@@ -2,10 +2,10 @@ name: coach intelligence acceptance
 
 # Build this repository, run the Game Intelligence unit suite, check the built
 # bundle carries the workspace strings the deploy reads back, then walk the
-# real screenshot journey in Chromium at desktop, tablet, iPhone 15 Pro Max and
-# iPhone SE sizes, score six HUD genres against authored ground truth, and
-# check the live production coach answers, follows up, times out, retries and
-# aborts honestly. Nothing passes merely because the page answered 200.
+# real screenshot journey in Chromium at desktop, tablet, Android, iPhone 15
+# Pro Max and iPhone SE sizes, score six HUD genres against authored ground
+# truth, and check the HUD packet reaches the live production coach, changes
+# its answer and is handled honestly on timeout, retry and abort.
 
 on:
   push:

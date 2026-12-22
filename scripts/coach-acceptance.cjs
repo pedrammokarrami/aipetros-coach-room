@@ -1,5 +1,5 @@
 // The Game Coach acceptance journey in real Chromium, at desktop, tablet,
-// iPhone 15 Pro Max and 320px iPhone SE sizes. It uploads a real screenshot
+// Android (Pixel 5), iPhone 15 Pro Max and 320px iPhone SE sizes. It uploads a real screenshot
 // of a mock game HUD, checks the reading, annotated image, grounded answer,
 // follow-up context, second screenshot, honest unknown-game answer, downloads
 // both evidence files, and writes the report JSON.
@@ -114,6 +114,10 @@ async function hudScreenshot(context, title, objective, name = 'hud.png') {
 const PROFILES = [
   { name: 'desktop', options: { viewport: { width: 1440, height: 900 } } },
   { name: 'tablet', options: { viewport: { width: 1024, height: 768 }, hasTouch: true } },
+  {
+    name: 'android',
+    options: (({ defaultBrowserType, ...rest }) => rest)(devices['Pixel 5']),
+  },
   {
     name: 'iphone-15-pro-max',
     options: (({ defaultBrowserType, ...rest }) => rest)(devices['iPhone 15 Pro Max']),

@@ -540,8 +540,8 @@ export async function buildCoachAnswer(params: {
       question: prompt,
       game: gameMatch.game?.name,
       topic: screenshot?.objectiveText
-        ? 'objective steps from the visible HUD'
-        : 'screenshot game coach steps',
+        ? `objective: ${screenshot.objectiveText}`.slice(0, 120)
+        : 'game coach steps from the screen',
       language,
       timeoutMs: 34_000,
       signal: params.signal,

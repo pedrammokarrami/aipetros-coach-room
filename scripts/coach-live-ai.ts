@@ -11,7 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { askLiveCoach, type LiveCoachPayload } from '../src/modules/game-coach/coach-api';
-import { buildCoachPrompt } from '../src/modules/game-coach/prompt';
+import {
+  buildCoachPacket,
+  buildCoachPrompt,
+  hudFieldsOf,
+  QUERY_LIMIT,
+} from '../src/modules/game-coach/prompt';
 import { fromLivePayload, liveAnswerReferencesEvidence } from '../src/modules/game-coach/answer';
 import { fallbackRecords } from '../src/modules/game-coach/game-catalog';
 import { FALLBACK_PALETTE } from '../src/modules/game-coach/screenshot';
@@ -241,7 +246,7 @@ function readBenchmark(): BenchmarkFixtureEntry[] {
   return Array.isArray(parsed.fixtures) ? parsed.fixtures : [];
 }
 
-function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | null {
+function pickFixture(entries: BenchmarkFixtureEntry[], id = 'fps'): BenchmarkFixtureEntry | null {
   const passed = entries.filter(
     (entry) =>
       entry.checks &&
@@ -251,7 +256,47 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
       entry.fixture?.objective &&
       (entry.fixture.hudFacts || []).length > 0,
   );
-  return passed.find((entry) => entry.fixture?.id === 'fps') || passed[0] || null;
+  return passed.find((entry) => entry.fixture?.id === id) || passed[0] || null;
+}
+
+function answerTextOf(payload: LiveCoachPayload): string {
+  return [
+    payload.markdown,
+    payload.structured.summary,
+    ...payload.structured.steps,
+    ...payload.structured.loadout_or_settings,
+    ...payload.structured.pro_tips,
+  ]
+    .join(' ')
+    .toLowerCase();
+}
+
+/** HUD value tokens (4+ chars) that only this packet carries. */
+function hudValueTokens(read: ScreenshotRead): string[] {
+  const source = [read.objectiveText, ...read.ocr.lines.map((line) => line.text)].join(' ');
+  const tokens = source.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || [];
+  return Array.from(
+    new Set(
+      tokens.filter(
+        (token) =>
+          ![
+            'screenshot', 'screen', 'device', 'image', 'frame', 'width', 'height',
+          ].includes(token),
+      ),
+    ),
+  );
+}
+
+function citesAny(payload: LiveCoachPayload, tokens: string[]): boolean {
+  const text = answerTextOf(payload);
+  return tokens.some((token) => text.includes(token));
+}
+
+/** The topic sent with the question: the visible objective when it was read. */
+function topicOf(screenshot: ScreenshotRead | null): string {
+  return screenshot?.objectiveText
+    ? `objective: ${screenshot.objectiveText}`.slice(0, 120)
+    : 'game coach steps from the screen';
 }
 
 (async () => {
@@ -268,6 +313,25 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
       timer: string;
       measuredOcr: string;
       note: string;
+    } | null;
+    transfer: {
+      readAt: string;
+      fields: Array<{
+        kind: string;
+        text: string;
+        confidence: number;
+        source: string;
+        at: string;
+        confirmed: boolean;
+      }>;
+      query: string;
+      packet: string;
+    } | null;
+    influence: {
+      question: string;
+      a: { hud: string; hudTokens: string[]; citedOwn: boolean; citedOther: boolean; summary: ReturnType<typeof payloadSummary> | null };
+      b: { hud: string; hudTokens: string[]; citedOwn: boolean; citedOther: boolean; summary: ReturnType<typeof payloadSummary> | null };
+      differs: boolean;
     } | null;
     live: ReturnType<typeof payloadSummary> | null;
     followUp: ReturnType<typeof payloadSummary> | null;
@@ -296,6 +360,8 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
     baseUrl: PRODUCTION,
     benchmarkReport: 'coach-report/benchmark/benchmark-report.json',
     evidence: null,
+    transfer: null,
+    influence: null,
     live: null,
     followUp: null,
     timeout: { timeoutMs: 1, returnedNull: false, elapsedMs: 0 },
@@ -312,12 +378,16 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
 
   // 1. Real evidence packet from the real screenshot benchmark.
   const entries = readBenchmark();
-  const chosen = pickFixture(entries);
+  const chosen = pickFixture(entries, 'fps');
+  const altChosen = pickFixture(entries, 'strategy');
   const screenshot = chosen ? readFromBenchmark(chosen) : null;
+  const altScreenshot = altChosen ? readFromBenchmark(altChosen) : null;
   const checks: Record<string, boolean> = {};
-  checks.benchmarkEvidence = Boolean(chosen && screenshot);
-  if (!chosen || !screenshot || !chosen.fixture) {
-    fail('benchmark evidence packet: no passing HUD fixture in coach-report/benchmark/benchmark-report.json');
+  checks.benchmarkEvidence = Boolean(
+    chosen && screenshot && altChosen && altScreenshot && chosen.fixture && altChosen.fixture,
+  );
+  if (!chosen || !screenshot || !chosen.fixture || !altChosen || !altScreenshot || !altChosen.fixture) {
+    fail('benchmark evidence packet: no passing HUD fixtures in coach-report/benchmark/benchmark-report.json');
     report.checks = checks;
     report.failure = failure;
     fs.writeFileSync(OUT_FILE, JSON.stringify(report, null, 2));
@@ -325,9 +395,11 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
     process.exit(1);
   }
   const fixture = chosen.fixture;
+  const altFixture = altChosen.fixture;
   const gameName = String(fixture.gameName || '');
   const question = String(fixture.question || 'What should I do next?');
   const match = matchForGame(gameName);
+  const altMatch = matchForGame(String(altFixture.gameName || ''));
   report.evidence = {
     fixture: `${fixture.id} (${fixture.genre})`,
     game: gameName,
@@ -340,7 +412,7 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
   };
   log(`EVIDENCE fixture=${fixture.id} game="${gameName}" objective="${fixture.objective}"`);
 
-  // 2. The real production coach answers the prompt built from that evidence.
+  // 2. The HUD reaches the live coach: every field with its reading time and confidence.
   const prompt = buildCoachPrompt({
     question,
     language: 'en',
@@ -348,11 +420,48 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
     screenshot,
     history: [],
   });
+  const packet = buildCoachPacket({
+    question,
+    language: 'en',
+    gameMatch: match,
+    screenshot,
+    history: [],
+  });
+  const fields = hudFieldsOf(screenshot, match);
+  const fieldKinds = fields.map((field) => field.kind);
+  const readIso = new Date(screenshot.createdAt).toISOString();
+  report.transfer = { readAt: readIso, fields, query: prompt, packet };
+  checks.transferFieldKinds = ['objective', 'health', 'ammo', 'timer', 'game'].every((kind) =>
+    fieldKinds.includes(kind as (typeof fieldKinds)[number]),
+  );
+  checks.transferPrompt =
+    fields.length > 0 &&
+    fields.every((field) => prompt.includes(field.text)) &&
+    fields.every((field) => prompt.includes(`${Math.round(field.confidence * 100)}%`)) &&
+    prompt.includes(`read ${readIso}`) &&
+    prompt.includes('Question: ') &&
+    prompt.includes(question) &&
+    /confidence \d+-\d+%/.test(prompt) &&
+    prompt.includes('never invent') &&
+    prompt.length <= QUERY_LIMIT;
+  checks.transferPacket =
+    packet.includes(`HUD read at: ${readIso}`) &&
+    fields.every((field) => packet.includes(field.text)) &&
+    fields.every((field) => packet.includes(`${Math.round(field.confidence * 100)}%`)) &&
+    packet.includes('HUD fields') &&
+    packet.includes('OCR text read') &&
+    packet.includes('Detected elements');
+  log(`TRANSFER kinds=${fieldKinds.join(',')} readAt=${readIso} query="${prompt.slice(0, 180)}"`);
+  if (!checks.transferFieldKinds) fail('transfer: not every HUD field (objective, health, ammo, timer, game) was measured');
+  if (!checks.transferPrompt) fail('transfer: the live query misses a HUD field, its confidence or its reading time');
+  if (!checks.transferPacket) fail('transfer: the evidence packet misses a HUD field or its reading time');
+
+  // 3. The real production coach answers the HUD query.
   const liveStarted = Date.now();
   const live = await askLiveCoach({
     question: prompt,
     game: match.game?.name,
-    topic: screenshot.objectiveText ? 'objective steps from the visible HUD' : 'screenshot game coach steps',
+    topic: topicOf(screenshot),
     language: 'en',
     timeoutMs: 36_000,
     baseUrl: PRODUCTION,
@@ -369,7 +478,77 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
     fail('live coach: production did not return a valid answer');
   }
 
-  // 3. The live answer is used honestly: tied only when it cites the HUD.
+  // 4. Is the live answer influenced by the HUD? The same user question goes
+  //    to production twice with two different HUD packets; each answer must
+  //    cite the HUD it was given and not the other one.
+  const tokensA = hudValueTokens(screenshot);
+  const tokensB = hudValueTokens(altScreenshot);
+  let altLive: LiveCoachPayload | null = null;
+  if (validPayload(live)) {
+    const altPrompt = buildCoachPrompt({
+      question,
+      language: 'en',
+      gameMatch: altMatch,
+      screenshot: altScreenshot,
+      history: [],
+    });
+    altLive = await askLiveCoach({
+      question: altPrompt,
+      game: altMatch.game?.name,
+      topic: topicOf(altScreenshot),
+      language: 'en',
+      timeoutMs: 36_000,
+      baseUrl: PRODUCTION,
+    });
+    const liveD = validPayload(live) ? live : null;
+    const tiedA = liveD ? liveAnswerReferencesEvidence(liveD, screenshot) : false;
+    const tiedB = validPayload(altLive) ? liveAnswerReferencesEvidence(altLive, altScreenshot) : false;
+    const differs = Boolean(
+      liveD &&
+        validPayload(altLive) &&
+        answerTextOf(liveD) !== answerTextOf(altLive) &&
+        liveD.structured.steps.join(' | ').toLowerCase() !== altLive.structured.steps.join(' | ').toLowerCase(),
+    );
+    report.influence = {
+      question,
+      a: {
+        hud: screenshot.objectiveText,
+        hudTokens: tokensA,
+        citedOwn: liveD ? citesAny(liveD, tokensA) : false,
+        citedOther: liveD ? citesAny(liveD, tokensB) : false,
+        summary: liveD ? payloadSummary(liveD) : null,
+      },
+      b: {
+        hud: altScreenshot.objectiveText,
+        hudTokens: tokensB,
+        citedOwn: validPayload(altLive) ? citesAny(altLive, tokensB) : false,
+        citedOther: validPayload(altLive) ? citesAny(altLive, tokensA) : false,
+        summary: validPayload(altLive) ? payloadSummary(altLive) : null,
+      },
+      differs,
+    };
+    checks.influenceAnswered = validPayload(altLive);
+    checks.influenceTied = tiedA && tiedB;
+    checks.influenceOwnHud = report.influence.a.citedOwn && report.influence.b.citedOwn;
+    checks.influenceCross = !report.influence.a.citedOther && !report.influence.b.citedOther;
+    checks.influenceDiffers = differs;
+    log(
+      `INFLUENCE a="${report.evidence?.objective}" citedOwn=${report.influence.a.citedOwn} citedOther=${report.influence.a.citedOther} | b="${altScreenshot.objectiveText}" citedOwn=${report.influence.b.citedOwn} citedOther=${report.influence.b.citedOther} differs=${differs} tied=${tiedA}/${tiedB}`,
+    );
+    if (!checks.influenceAnswered) fail('influence: the second HUD packet did not get a live answer');
+    if (!checks.influenceTied) fail('influence: a live answer did not cite the HUD packet it was given');
+    if (!checks.influenceOwnHud) fail('influence: a live answer did not mention its own HUD values');
+    if (!checks.influenceCross) fail('influence: a live answer cited the other HUD packet');
+    if (!checks.influenceDiffers) fail('influence: the same question gave the same answer for two different HUDs');
+  } else {
+    checks.influenceAnswered = false;
+    checks.influenceTied = false;
+    checks.influenceOwnHud = false;
+    checks.influenceCross = false;
+    checks.influenceDiffers = false;
+  }
+
+  // 5. The live answer is used honestly: tied only when it cites the HUD.
   if (validPayload(live)) {
     const tied = liveAnswerReferencesEvidence(live, screenshot);
     const answer = fromLivePayload(live, {
@@ -398,7 +577,7 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
     if (!checks.tieClaimHonest) fail('live answer: the tie between the answer and the visible HUD was misreported');
     if (!checks.liveEvidenceNamed) fail('live answer: the live evidence line is missing');
 
-    // 4. A follow-up carries the previous turn in its prompt.
+    // 6. A follow-up carries the previous turn in its prompt.
     const followUpQuestion = 'What should I do right after that?';
     const followUpPrompt = buildCoachPrompt({
       question: followUpQuestion,
@@ -410,7 +589,7 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
     const followUp = await askLiveCoach({
       question: followUpPrompt,
       game: match.game?.name,
-      topic: screenshot.objectiveText ? 'objective steps from the visible HUD' : 'screenshot game coach steps',
+      topic: topicOf(screenshot),
       language: 'en',
       timeoutMs: 36_000,
       baseUrl: PRODUCTION,
@@ -514,9 +693,17 @@ function pickFixture(entries: BenchmarkFixtureEntry[]): BenchmarkFixtureEntry | 
 
   const required = [
     'benchmarkEvidence',
+    'transferFieldKinds',
+    'transferPrompt',
+    'transferPacket',
     'liveAnswered',
     'liveFromProduction',
     'liveHasSources',
+    'influenceAnswered',
+    'influenceTied',
+    'influenceOwnHud',
+    'influenceCross',
+    'influenceDiffers',
     'tieClaimHonest',
     'liveEvidenceNamed',
     'followUpAnswered',

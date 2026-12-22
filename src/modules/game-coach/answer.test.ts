@@ -206,3 +206,55 @@ test('a live answer with no screenshot stays a low-confidence live note', () => 
   assert.equal(answer.confidence, 'low');
   assert.ok(answer.warnings.some((line) => /No screenshot was attached/i.test(line)));
 });
+
+test('the HUD read from the screenshot travels in the live request and the grounded live steps come back', async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown> });
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        markdown: '## VALORANT\nSpike is planted at Site A.',
+        structured: {
+          game: 'VALORANT',
+          topic: 'objective steps from the visible HUD',
+          summary: 'Spike is planted; hold the doorway and listen for the defuse.',
+          steps: ['Hold the doorway to Site A and listen for the defuse', 'Check SPIKE PLANTED before peeking the site'],
+          loadout_or_settings: [],
+          pro_tips: [],
+          sources: [{ title: 'VALORANT guide', url: 'https://example.com/valorant' }],
+          language: 'en',
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  try {
+    const answer = await buildCoachAnswer({
+      question: 'What should I do next?',
+      language: 'en',
+      gameMatch: { ...match, game: { ...valorant, catalogue: true } },
+      screenshot: read(),
+      history: [],
+    });
+    assert.ok(requests.length >= 1, 'the live coach was called');
+    const body = requests[0].body;
+    const sent = String(body.question || '');
+    assert.ok(sent.includes('VALORANT (confirmed 90%): SPIKE PLANTED (objective, 82%)'));
+    assert.ok(sent.includes('Question: What should I do next?'));
+    assert.ok(sent.includes('read 1970-01-01T00:00:00.001Z'));
+    assert.ok(sent.includes('confidence 82-90%'));
+    assert.ok(sent.includes('never invent'));
+    assert.equal(body.game, 'VALORANT');
+    assert.equal(answer.source, 'live');
+    assert.ok(answer.steps[0].includes('Hold the doorway'), 'the grounded live steps are used');
+    assert.ok(answer.evidence.some((line) => line.includes('Live coach')));
+    assert.equal(
+      answer.warnings.some((line) => /did not cite the visible HUD/i.test(line)),
+      false,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
