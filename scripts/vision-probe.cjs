@@ -102,8 +102,9 @@ const CANDIDATES = [
           return { error: `import: ${String(error && error.message ? error.message : error)}`, loadMs: 0, results: [] };
         }
         try {
-          t.env.allowRemoteModels = true;
-          t.env.allowLocalModels = false;
+          t.env.allowRemoteModels = false;
+          t.env.allowLocalModels = true;
+          t.env.localModelPath = '/models/';
           t.env.backends.onnx.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';
         } catch {}
         const started = performance.now();

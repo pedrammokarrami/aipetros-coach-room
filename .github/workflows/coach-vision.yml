@@ -41,6 +41,17 @@ jobs:
           npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
           npx playwright install --with-deps chromium
 
+      - name: Fetch the Apache-2.0 RT-DETRv2 r18vd int8 ONNX model
+        run: |
+          set -euo pipefail
+          dir=public/models/onnx-community/rtdetr_v2_r18vd-ONNX
+          mkdir -p "$dir/onnx"
+          base=https://huggingface.co/onnx-community/rtdetr_v2_r18vd-ONNX/resolve/main
+          curl -fsSL --retry 3 -o "$dir/config.json" "$base/config.json"
+          curl -fsSL --retry 3 -o "$dir/preprocessor_config.json" "$base/preprocessor_config.json"
+          curl -fsSL --retry 3 -o "$dir/onnx/model_quantized.onnx" "$base/onnx/model_quantized.onnx"
+          ls -la "$dir" "$dir/onnx"
+
       - name: Model probe on the fixture photos
         run: mkdir -p vision-report && timeout 240 node scripts/vision-probe.cjs
 
