@@ -256,8 +256,10 @@ async function runFixture(browser, fixture, catalogue) {
       ocrStatus: element.getAttribute('data-ocr-status'),
       ocrEngine: element.getAttribute('data-ocr-engine'),
       ocrLines: Number(element.getAttribute('data-ocr-lines') || 0),
+      ocrText: element.getAttribute('data-ocr-text') || '',
       detections: Number(element.getAttribute('data-detections') || 0),
     }));
+    log(`OCR ${fixture.id}: ${JSON.stringify(analysis.ocrText)}`);
     await page.locator('[data-testid="creation-submit"]').click({ timeout: 5000 });
     await page.waitForFunction(
       () => document.querySelector('[data-testid="coach-page"]')?.getAttribute('data-phase') === 'preview',
@@ -342,6 +344,9 @@ async function runFixture(browser, fixture, catalogue) {
       path: path.join(REPORT_DIR, `evidence-${fixture.id}.png`),
       timeout: 15000,
     }).catch(() => undefined);
+    if (!Object.values(checks).every(Boolean)) {
+      log(`DETAIL ${fixture.id} match=${JSON.stringify(normalize(match.text).slice(0, 160))} answer=${JSON.stringify(normalize(answer.text).slice(0, 420))}`);
+    }
     return {
       fixture: {
         id: fixture.id,
@@ -357,6 +362,7 @@ async function runFixture(browser, fixture, catalogue) {
         ocrStatus: analysis.ocrStatus,
         ocrEngine: analysis.ocrEngine,
         ocrLines: analysis.ocrLines,
+        ocrText: analysis.ocrText.slice(0, 400),
         detections: analysis.detections,
         ocrText: normalize(hudText).slice(0, 400),
         matchedText: normalize(match.text).slice(0, 200),

@@ -978,6 +978,15 @@ export function CoachAcademy() {
                     data-ocr-status={read?.ocr.status || 'not-run'}
                     data-ocr-engine={read?.ocr.engine || 'none'}
                     data-ocr-lines={read ? read.ocr.lines.length : 0}
+                    data-ocr-text={
+                      read
+                        ? read.ocr.lines
+                            .slice(0, 6)
+                            .map((line) => line.text)
+                            .join(' | ')
+                            .slice(0, 400)
+                        : ''
+                    }
                     data-detections={read ? read.detections.length : 0}
                     data-width={read ? read.width : 0}
                     data-height={read ? read.height : 0}
