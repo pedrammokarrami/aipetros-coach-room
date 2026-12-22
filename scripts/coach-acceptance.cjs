@@ -200,6 +200,8 @@ async function runProfile(browser, profile, notes) {
   assert.ok(source === 'live' || source === 'local', 'the answer should name its source');
   checks.answerSource = source;
   const answerText = await answer.innerText({ timeout: 5000 });
+  // The section headings are styled in uppercase; innerText carries that case.
+  const upperAnswer = answerText.toUpperCase();
   for (const heading of [
     'What I See',
     'Current Situation',
@@ -211,7 +213,10 @@ async function runProfile(browser, profile, notes) {
     'Alternative Strategy',
     'Evidence',
   ]) {
-    assert.ok(answerText.includes(heading), `the answer should include "${heading}"`);
+    assert.ok(
+      upperAnswer.includes(heading.toUpperCase()),
+      `the answer should include "${heading}"`,
+    );
   }
   assert.ok(/OCR/.test(answerText), 'the answer should say what OCR could or could not read');
 
