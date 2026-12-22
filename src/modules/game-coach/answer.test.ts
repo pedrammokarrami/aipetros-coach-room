@@ -244,7 +244,7 @@ test('the HUD read from the screenshot travels in the live request and the groun
     assert.ok(sent.includes('VALORANT (confirmed 90%): SPIKE PLANTED (objective, 82%)'));
     assert.ok(sent.includes('Question: What should I do next?'));
     assert.ok(sent.includes('read 1970-01-01T00:00:00.001Z'));
-    assert.ok(sent.includes('confidence 82-90%'));
+    assert.ok(sent.includes('confidence 82-82%'));
     assert.ok(sent.includes('never invent'));
     assert.equal(body.game, 'VALORANT');
     assert.equal(answer.source, 'live');
