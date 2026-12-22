@@ -464,21 +464,28 @@ export const FAMILY_KEYS = Object.keys(FAMILY_PROFILES) as FamilyKey[];
 
 /** The family a catalogue genre belongs to; unknown genres stay honest. */
 export function familyForGenre(rawGenre: string, realm = ''): FamilyProfile | null {
-  const value = `${rawGenre ?? ''} ${realm ?? ''}`.toLowerCase();
-  if (!value.trim()) return null;
-  for (const profile of Object.values(FAMILY_PROFILES)) {
-    if (profile.genres.some((genre) => value.includes(genre))) return profile;
-  }
-  if (/fight|martial/.test(value)) return FAMILY_PROFILES.fighting;
-  if (/rac|drive|kart/.test(value)) return FAMILY_PROFILES['racing-telemetry'];
-  if (/sport|football|soccer|basket|tennis|hockey|golf|wrestl/.test(value)) return FAMILY_PROFILES['sports-broadcast'];
-  if (/shoot|fps|gun|warfare|battle.?royale/.test(value)) return FAMILY_PROFILES['fps-shooter'];
-  if (/strateg|moba|rts|build|tacti|card|4x/.test(value)) return FAMILY_PROFILES['tactical-strategy'];
-  if (/rpg|role|souls|roguelike/.test(value)) return FAMILY_PROFILES['rpg-codex'];
-  if (/surviv|craft|sandbox|mine/.test(value)) return FAMILY_PROFILES['survival-manual'];
-  if (/sim|tycoon|farm|life|manage/.test(value)) return FAMILY_PROFILES['simulation-dashboard'];
-  if (/story|adventure|action|horror|puzzle|platform/.test(value)) return FAMILY_PROFILES['cinematic-story'];
-  return null;
+  const genre = `${rawGenre ?? ''}`.toLowerCase().trim();
+  const value = `${genre} ${`${realm ?? ''}`.toLowerCase()}`.trim();
+  if (!value) return null;
+  const matchFamily = (text: string): FamilyProfile | null => {
+    if (!text) return null;
+    for (const profile of Object.values(FAMILY_PROFILES)) {
+      if (profile.genres.some((entry) => text.includes(entry))) return profile;
+    }
+    if (/fight|martial/.test(text)) return FAMILY_PROFILES.fighting;
+    if (/rac|drive|kart/.test(text)) return FAMILY_PROFILES['racing-telemetry'];
+    if (/sport|football|soccer|basket|tennis|hockey|golf|wrestl/.test(text)) return FAMILY_PROFILES['sports-broadcast'];
+    if (/shoot|fps|gun|warfare|battle.?royale/.test(text)) return FAMILY_PROFILES['fps-shooter'];
+    if (/strateg|moba|rts|build|tacti|card|4x/.test(text)) return FAMILY_PROFILES['tactical-strategy'];
+    if (/rpg|role|souls|roguelike/.test(text)) return FAMILY_PROFILES['rpg-codex'];
+    if (/surviv|craft|sandbox|mine/.test(text)) return FAMILY_PROFILES['survival-manual'];
+    if (/sim|tycoon|farm|life|manage/.test(text)) return FAMILY_PROFILES['simulation-dashboard'];
+    if (/story|adventure|action|horror|puzzle|platform/.test(text)) return FAMILY_PROFILES['cinematic-story'];
+    return null;
+  };
+  // The game's own genre decides before the realm word ("sandbox story" is a
+  // survival game, not a story game).
+  return matchFamily(genre) || matchFamily(value);
 }
 
 export function familyFromTemplateKey(templateKey: string): FamilyProfile {

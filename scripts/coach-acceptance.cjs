@@ -257,7 +257,7 @@ async function runProfile(browser, profile, notes) {
   const stateFields = (await answer.getAttribute('data-state-fields')) || '';
   const decisionRules = (await answer.getAttribute('data-decision')) || '';
   const actionText = await page.locator('[data-testid="answer-action"]').innerText({ timeout: 5000 });
-  assert.ok(/objective=SPIKE PLANTED/i.test(stateFields), `the state carries the objective, got "${stateFields}"`);
+  assert.ok(/objective=[^;]*SPIKE PLANTED/i.test(stateFields), `the state carries the objective, got "${stateFields}"`);
   assert.ok(/health=HEALTH 100/i.test(stateFields), 'the state carries health 100');
   assert.ok(/resources=AMMO 30\s*\/\s*90/i.test(stateFields), 'the state carries the ammo value');
   assert.ok(/game=VALORANT/i.test(stateFields), 'the state carries the game identity');

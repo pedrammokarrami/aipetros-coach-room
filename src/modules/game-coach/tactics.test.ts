@@ -191,7 +191,7 @@ test('Sports: the scoreboard, stamina and clock shape the decision', () => {
   );
   const trailingPlan = planTactics({ state: trailing.state, game: trailing.game, gameMatch: trailing.match, language: EN });
   assert.ok(trailingPlan.ruleIds.includes('sports-stamina'));
-  assert.ok(trailingPlan.risks.some((risk) => risk.includes('STAMINA 20')));
+  assert.ok(trailingPlan.risks.some((risk) => /Stamina is 20/i.test(risk)));
   assert.ok(trailingPlan.risks.some((risk) => risk.includes('GOAL 0 - 1')));
   assert.ok(trailingPlan.bestAction.includes('STAMINA 20'));
   assert.notEqual(trailingPlan.bestAction, plan.bestAction);
