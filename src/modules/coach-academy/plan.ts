@@ -306,6 +306,16 @@ export interface GenerateOptions {
   language: string;
   t: Translator;
   onStage?: (id: StageId, status: StageStatus, detail?: string) => void;
+  /** The game matched from the screenshot or the catalogue, when known. */
+  gameName?: string;
+  /** A live answer already fetched by the coach workspace. */
+  coachAnswer?: string;
+  /** Additional real sources already fetched by the coach workspace. */
+  sources?: Array<{ label: string; url: string }>;
+  /** Real YouTube guides already discovered by the coach workspace. */
+  videoGuides?: Array<{ title: string; url: string; provider?: string }>;
+  /** Skip the legacy `/api/coach` and catalogue fetches. */
+  skipNetwork?: boolean;
 }
 
 export async function generateAcademyPlan({
@@ -313,6 +323,11 @@ export async function generateAcademyPlan({
   language,
   t,
   onStage,
+  gameName,
+  coachAnswer: providedCoachAnswer,
+  sources: providedSources,
+  videoGuides: providedVideos,
+  skipNetwork,
 }: GenerateOptions): Promise<AcademyPlan> {
   const lang = normalizeLanguage(language);
   const cleanRequest = request.trim();
@@ -369,8 +384,9 @@ export async function generateAcademyPlan({
 
   const meta = (state?.gameMetadata ?? null) as Record<string, unknown> | null;
   const providerId = meta && typeof meta.providerId === 'string' ? meta.providerId : '';
-  const foundGame =
+  const stateGame =
     state?.gameName && providerId !== 'request' ? String(state.gameName).trim() : '';
+  const foundGame = String(gameName || '').trim() || stateGame;
 
   let intentType = refineIntent(state?.intent?.type || 'tutorial', cleanRequest);
   if (!INTENT_TYPES.has(intentType)) intentType = 'tutorial';
@@ -427,13 +443,19 @@ export async function generateAcademyPlan({
     : [];
 
   const query = [cleanRequest, foundGame].filter(Boolean).join(' ').trim();
-  const videos: AcademyLink[] = [
-    {
-      title: t('section.resources.videos'),
-      url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${query} tutorial`)}`,
-      provider: 'YouTube',
-    },
-  ];
+  const videos: AcademyLink[] = providedVideos?.length
+    ? providedVideos.map((video) => ({
+        title: video.title,
+        url: video.url,
+        provider: video.provider || 'YouTube',
+      }))
+    : [
+        {
+          title: t('section.resources.videos'),
+          url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${query} tutorial`)}`,
+          provider: 'YouTube',
+        },
+      ];
   const images: AcademyLink[] = [
     {
       title: t('section.resources.images'),
@@ -442,12 +464,13 @@ export async function generateAcademyPlan({
     },
   ];
 
-  const [coachRaw, library] = await Promise.all([
-    fetchCoachAnswer(cleanRequest, foundGame, lang),
-    fetchLibraryLessons(cleanRequest, lang),
+  const [coachFetched, library] = await Promise.all([
+    skipNetwork || providedCoachAnswer !== undefined
+      ? Promise.resolve(providedCoachAnswer ?? '')
+      : fetchCoachAnswer(cleanRequest, foundGame, lang),
+    skipNetwork ? Promise.resolve([] as AcademyModule[]) : fetchLibraryLessons(cleanRequest, lang),
   ]);
-
-  let coachAnswer = coachRaw;
+  let coachAnswer = coachFetched;
   if (coachAnswer && lang !== 'en' && lang !== 'fa') {
     try {
       const [translated] = await translateTexts([coachAnswer], lang);
@@ -465,7 +488,14 @@ export async function generateAcademyPlan({
   }));
 
   const modules = buildModules(t, intentType);
-  const sources = collectSources(state);
+  const baseSources = collectSources(state);
+  const mergedSources = [...(providedSources || []), ...baseSources];
+  const seenSources = new Set<string>();
+  const sources = mergedSources.filter((source) => {
+    if (!source.url || seenSources.has(source.url)) return false;
+    seenSources.add(source.url);
+    return true;
+  });
 
   return {
     language: lang,

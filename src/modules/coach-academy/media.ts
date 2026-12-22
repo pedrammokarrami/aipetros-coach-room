@@ -194,7 +194,7 @@ function topColors(buckets: Map<number, Bucket>): string[] {
   return picked;
 }
 
-function buildPalette(colors: string[]): Palette {
+export function buildPalette(colors: string[]): Palette {
   if (!colors.length) return FALLBACK_PALETTE;
   const byLight = [...colors].sort((a, b) => luminanceOf(a) - luminanceOf(b));
   const darkest = byLight[0];
