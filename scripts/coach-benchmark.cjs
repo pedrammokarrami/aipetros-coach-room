@@ -129,6 +129,7 @@ function normalize(value) {
   return String(value || '')
     .replace(/\s+/g, ' ')
     .replace(/\s*\/\s*/g, '/')
+    .replace(/\s*[-\u2013\u2014]\s*/g, ' - ')
     .trim();
 }
 
@@ -257,15 +258,20 @@ async function runFixture(browser, fixture, catalogue) {
       ocrLines: Number(element.getAttribute('data-ocr-lines') || 0),
       detections: Number(element.getAttribute('data-detections') || 0),
     }));
-    const hudText = await page
-      .locator('[data-testid="screenshot-surface"]')
-      .evaluate((element) => element.textContent || '');
     await page.locator('[data-testid="creation-submit"]').click({ timeout: 5000 });
     await page.waitForFunction(
       () => document.querySelector('[data-testid="coach-page"]')?.getAttribute('data-phase') === 'preview',
       null,
       { timeout: 75000 },
     );
+    await page.waitForFunction(
+      () => !!document.querySelector('[data-testid="screenshot-surface"]'),
+      null,
+      { timeout: 10000 },
+    );
+    const hudText = await page
+      .locator('[data-testid="screenshot-surface"]')
+      .evaluate((element) => element.textContent || '');
     const match = await page.locator('[data-testid="game-match"]').evaluate((element) => ({
       text: element.textContent || '',
       confidence: element.getAttribute('data-confidence'),
@@ -312,7 +318,7 @@ async function runFixture(browser, fixture, catalogue) {
       /First check|objective|step/i.test(answer.text);
     const evidenceGrounded = fixture.expectedEvidence.every((part) => hasText(answer.text, part));
     const confidenceHonest =
-      answer.confidence === 'medium' &&
+      answer.confidence === (match.confidence === 'confirmed' ? 'medium' : 'low') &&
       hasText(answer.text, fixture.expectedUncertainty) &&
       hasText(hudText, 'OCR');
     const checks = {

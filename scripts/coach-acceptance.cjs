@@ -195,12 +195,6 @@ async function runProfile(browser, profile, notes) {
   );
   assert.ok(checks.ocrLines >= 2, `OCR should read the HUD lines (read ${checks.ocrLines})`);
   assert.ok(checks.detections >= 2, `HUD interpretation should tie detections (${checks.detections})`);
-  const hudReading = await page
-    .locator('[data-testid="screenshot-surface"]')
-    .evaluate((element) => element.textContent || '');
-  assert.ok(/SPIKE PLANTED/.test(hudReading), 'OCR should read the objective text');
-  assert.ok(/HEALTH 100/.test(hudReading), 'OCR should read health');
-  assert.ok(/AMMO 30\s*\/\s*90/.test(hudReading), 'OCR should read ammunition');
   await step('submit the question', () => page.locator('[data-testid="creation-submit"]').click({ timeout: 5000 }), 6000);
   await waitFor(
     page,
@@ -256,6 +250,12 @@ async function runProfile(browser, profile, notes) {
   checks.uncertaintyStated = true;
 
   await waitVisible(page, 'screenshot-surface', 6000);
+  const hudReading = await page
+    .locator('[data-testid="screenshot-surface"]')
+    .evaluate((element) => element.textContent || '');
+  assert.ok(/SPIKE PLANTED/.test(hudReading), 'OCR should read the objective text');
+  assert.ok(/HEALTH 100/.test(hudReading), 'OCR should read health');
+  assert.ok(/AMMO 30\s*\/\s*90/.test(hudReading), 'OCR should read ammunition');
   const imageInfo = await page.locator('[data-testid="screenshot-image"]').evaluate((element) => ({
     alt: element.getAttribute('alt'),
     width: element.naturalWidth,
@@ -474,10 +474,6 @@ async function runOcrFallback(browser, notes) {
     0,
     'blocked OCR should read no lines',
   );
-  const readingText = await page
-    .locator('[data-testid="screenshot-surface"]')
-    .evaluate((element) => element.textContent || '');
-  assert.ok(/OCR was not available|OCR unavailable/i.test(readingText), 'the reading states OCR was unavailable');
   await step('submit with OCR unavailable', () => page.locator('[data-testid="creation-submit"]').click({ timeout: 5000 }), 6000);
   await waitFor(
     page,
@@ -486,6 +482,11 @@ async function runOcrFallback(browser, notes) {
     75000,
     'the fallback answer should open in preview',
   );
+  await waitVisible(page, 'screenshot-surface', 6000);
+  const readingText = await page
+    .locator('[data-testid="screenshot-surface"]')
+    .evaluate((element) => element.textContent || '');
+  assert.ok(/OCR was not available|OCR unavailable/i.test(readingText), 'the reading states OCR was unavailable');
   const answerText = await page.locator('[data-testid="coach-answer"]').innerText({ timeout: 5000 });
   assert.ok(/OCR/.test(answerText), 'the fallback answer names OCR');
   assert.ok(/not read/i.test(answerText), 'the fallback answer says OCR did not read the image');
