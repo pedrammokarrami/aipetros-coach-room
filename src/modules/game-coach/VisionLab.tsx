@@ -15,7 +15,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fallbackRecords, identifyGame } from './game-catalog';
-import { readScreenshotFile, releaseScreenshot } from './screenshot';
+import { readScreenshotFile, reclassifyScreenshot, releaseScreenshot } from './screenshot';
 import { readGameState } from './state';
 import { planTactics } from './tactics';
 import type { TacticalPlan } from './tactics';
@@ -256,6 +256,7 @@ export default function VisionLab() {
           selectedName: '',
           catalogue,
         });
+        if (read && match.game) read = reclassifyScreenshot(read, match.game);
         const before = readGameState(read, match);
         const beforePlan = planTactics({
           state: before,

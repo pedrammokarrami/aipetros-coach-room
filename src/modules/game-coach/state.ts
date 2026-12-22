@@ -330,6 +330,7 @@ export function readGameState(
   const conflicts: StateConflict[] = [];
   let visionSummary: VisionSummary | undefined;
   let visionFieldKeys = new Set<GameStateKey>();
+  let visionReliableKeys = new Set<GameStateKey>();
   if (vision) {
     visionSummary = {
       status: vision.status,
@@ -368,6 +369,29 @@ export function readGameState(
       const teammateDetections: VisionDetection[] = vision.detections.filter(
         (detection) => detection.className === 'teammate' && isReliableDetection(detection),
       );
+      const reliableDetections = vision.detections.filter(isReliableDetection);
+      const reliableKeys = new Set<GameStateKey>();
+      if (reliableDetections.some((detection) => detection.className === 'weapon')) {
+        reliableKeys.add('weapons');
+      }
+      if (
+        reliableDetections.some(
+          (detection) =>
+            detection.className === 'health-item' || detection.className === 'ammo-pickup',
+        )
+      ) {
+        reliableKeys.add('pickups');
+      }
+      if (reliableDetections.some((detection) => detection.className === 'vehicle')) {
+        reliableKeys.add('vehicles');
+      }
+      if (reliableDetections.some((detection) => detection.className === 'player')) {
+        reliableKeys.add('player');
+      }
+      if (reliableDetections.some((detection) => detection.className === 'environment-object')) {
+        reliableKeys.add('environment');
+      }
+      visionReliableKeys = reliableKeys;
       if (metrics.enemies !== undefined && metrics.enemies !== enemyDetections.length) {
         conflicts.push({
           key: 'visibleEnemies',
@@ -399,11 +423,14 @@ export function readGameState(
   else if (match.needsConfirmation) unknowns.push('game-unconfirmed');
   if (vision) {
     if (vision.status === 'ready') {
-      if (!visionFieldKeys.has('weapons')) unknowns.push('weapons');
-      if (!visionFieldKeys.has('pickups')) unknowns.push('pickups');
-      if (!visionFieldKeys.has('vehicles')) unknowns.push('vehicles');
-      if (!visionFieldKeys.has('player')) unknowns.push('player');
-      if (!visionFieldKeys.has('environment')) unknowns.push('environment');
+      // A class stays unknown unless a reliable detection backs it; a
+      // low-confidence candidate is shown with its confidence but does not
+      // turn the unknown into a known value.
+      if (!visionReliableKeys.has('weapons')) unknowns.push('weapons');
+      if (!visionReliableKeys.has('pickups')) unknowns.push('pickups');
+      if (!visionReliableKeys.has('vehicles')) unknowns.push('vehicles');
+      if (!visionReliableKeys.has('player')) unknowns.push('player');
+      if (!visionReliableKeys.has('environment')) unknowns.push('environment');
     } else {
       unknowns.push('vision-unavailable');
     }

@@ -122,21 +122,29 @@ jobs:
         run: timeout 300 node scripts/coach-vision-fixtures.cjs
 
       - name: Visual intelligence benchmark against the independent ground truth
+        id: benchmark
+        continue-on-error: true
         env:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p vision-report/benchmark && timeout 1200 node scripts/coach-vision-benchmark.cjs
 
       - name: Visual intelligence acceptance at every device profile
+        id: acceptance
+        continue-on-error: true
         env:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p vision-report/acceptance && timeout 1500 node scripts/coach-vision.cjs
 
       - name: Mission 05 Game Coach acceptance suite
+        id: mission05_acceptance
+        continue-on-error: true
         env:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p coach-report && timeout 600 node scripts/coach-acceptance.cjs
 
       - name: Mission 05 six-genre screenshot benchmark
+        id: mission05_benchmark
+        continue-on-error: true
         env:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p coach-report/benchmark && timeout 600 node scripts/coach-benchmark.cjs
@@ -156,3 +164,12 @@ jobs:
           name: coach-mission05-evidence
           path: coach-report
           if-no-files-found: warn
+
+      - name: Every evidence step passed
+        if: always()
+        run: |
+          echo "benchmark=${{ steps.benchmark.outcome }} acceptance=${{ steps.acceptance.outcome }} mission05-acceptance=${{ steps.mission05_acceptance.outcome }} mission05-benchmark=${{ steps.mission05_benchmark.outcome }}"
+          test "${{ steps.benchmark.outcome }}" = "success"
+          test "${{ steps.acceptance.outcome }}" = "success"
+          test "${{ steps.mission05_acceptance.outcome }}" = "success"
+          test "${{ steps.mission05_benchmark.outcome }}" = "success"

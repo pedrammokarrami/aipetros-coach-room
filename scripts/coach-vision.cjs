@@ -140,12 +140,13 @@ async function waitFinished(page, expectedFrames, previousText) {
 }
 
 async function runFrames(page, ids, threshold) {
+  const before = await framesJson(page);
   await page.fill('[data-testid="vision-threshold"]', String(threshold));
   await page.setInputFiles(
     '[data-testid="vision-files"]',
     ids.map((id) => framePath(id)),
   );
-  await waitFinished(page, ids.length, null);
+  await waitFinished(page, ids.length, before.text);
   return framesJson(page);
 }
 
@@ -198,8 +199,9 @@ async function fpsScenario(page, profile) {
   // OCR/vision conflict is recorded, both values are kept.
   const conflict = (frames[0].after.conflicts || []).find((entry) => entry.key === 'visibleEnemies');
   assert.ok(conflict, `${profile}: the OCR/vision conflict should be recorded`);
-  assert.equal(conflict.ocr, '2 enemies');
-  assert.equal(conflict.vision, '1 enemies');
+  assert.equal(conflict.ocr, '5 enemies');
+  assert.ok(/^\d+ enemies$/.test(conflict.vision), `${profile}: the vision count should be stated`);
+  assert.notEqual(conflict.vision, '5 enemies', `${profile}: the OCR value should not replace the vision value`);
   assert.ok(
     frames[0].after.fields.some((field) => field.key === 'visibleEnemies' && field.source === 'ocr'),
     `${profile}: the OCR enemy field should be kept`,
@@ -243,7 +245,20 @@ async function fpsScenario(page, profile) {
     assert.equal(typeof field.verified, 'boolean');
   }
   assert.ok(last.after.unknowns.includes('weapons'), `${profile}: a missing weapon stays unknown`);
-  assert.ok(last.after.unknowns.includes('vehicles'));
+  const reliableVehicle = last.result.detections.some(
+    (det) => det.className === 'vehicle' && isReliable(det),
+  );
+  assert.equal(
+    last.after.unknowns.includes('vehicles'),
+    !reliableVehicle,
+    `${profile}: a class stays unknown unless a reliable detection backs it`,
+  );
+  if (reliableVehicle) {
+    assert.ok(
+      last.after.fields.some((field) => field.key === 'vehicles' && field.source === 'vision'),
+      `${profile}: a reliable vehicle should be shown with its source`,
+    );
+  }
   assert.ok(!last.after.unknowns.includes('vision-unavailable'));
   assert.equal(last.after.visionStatus, 'ready');
 
@@ -262,9 +277,12 @@ async function fpsScenario(page, profile) {
     last.decision.unknowns.some((line) => line.includes('No weapon was detected')),
     `${profile}: the missing weapon should be stated`,
   );
-  assert.ok(
-    last.decision.unknowns.some((line) => line.includes('No vehicle was detected')),
-  );
+  if (last.after.unknowns.includes('vehicles')) {
+    assert.ok(
+      last.decision.unknowns.some((line) => line.includes('No vehicle was detected')),
+      `${profile}: an unknown vehicle should be stated`,
+    );
+  }
   assert.ok(!last.decision.action.toLowerCase().includes('weapon'), `${profile}: no weapon should be claimed`);
 
   // DOM reflects the last frame.

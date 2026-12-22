@@ -49,7 +49,7 @@ function frames() {
     {
       id: 'fps-f1', genre: 'fps', filename: 'fps-f1.png',
       ...fpsHud, title: 'VALORANT', objective: 'SPIKE PLANTED', timer: '1:45',
-      enemies: 'ENEMIES 2', health: 'HEALTH 100', ammo: 'AMMO 30 / 90',
+      enemies: 'ENEMIES 5', health: 'HEALTH 100', ammo: 'AMMO 30 / 90',
       subjects: [
         subject('player', 'player', ['person'], PERSON_A, [60, 170, 240, 470], 'green'),
         subject('enemy', 'enemy', ['person'], PERSON_B, [900, 170, 240, 470], 'red'),
@@ -59,7 +59,7 @@ function frames() {
       expectedRules: ['vision-enemy-close', 'vision-health-item'],
       expectedKeywords: ['enemy', 'health item'],
       expectedChanges: [],
-      conflict: { key: 'visibleEnemies', ocr: '2 enemies', vision: 1 },
+      conflict: { key: 'visibleEnemies', ocr: '5 enemies', vision: 1 },
       sceneChange: false,
     },
     {

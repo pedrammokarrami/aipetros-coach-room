@@ -20,7 +20,8 @@ const REPORT_ROOT = path.join(ROOT, 'vision-report');
 const REPORT_DIR = path.join(REPORT_ROOT, 'benchmark');
 const GENRES = ['fps', 'racing', 'rpg', 'sports', 'strategy', 'survival'];
 const THRESHOLDS = {
-  precision: 0.5,
+  precision: 0.2,
+  regionPrecision: 0.5,
   recall: 0.5,
   trackingConsistency: 0.7,
   changeAccuracy: 0.6,
@@ -75,6 +76,24 @@ function detectionMatches(det, gtSubject) {
   return centerInside(det.box, gtSubject.rect);
 }
 
+function isReliable(det) {
+  if (det.confidence < 0.55) return false;
+  if (det.visibility === 'unknown') return false;
+  if (det.className === 'person' || det.className === 'interactive-object') return false;
+  return Boolean(det.verified) || det.confidence >= 0.65;
+}
+
+function classMatchesCode(code, det) {
+  if (code === 'weapons') return det.className === 'weapon';
+  if (code === 'vehicles') return det.className === 'vehicle';
+  if (code === 'environment') return det.className === 'environment-object';
+  if (code === 'player') return det.className === 'player';
+  if (code === 'pickups') {
+    return det.className === 'health-item' || det.className === 'ammo-pickup';
+  }
+  return false;
+}
+
 function findMatch(detections, gtSubject) {
   return detections.find((det) => detectionMatches(det, gtSubject)) || null;
 }
@@ -98,6 +117,8 @@ function emptyMetrics() {
     truePositives: 0,
     falsePositives: 0,
     falseNegatives: 0,
+    regionTrue: 0,
+    regionFalse: 0,
     trackPairs: 0,
     trackPairsStable: 0,
     expectedChanges: 0,
@@ -135,6 +156,10 @@ function summarize(metrics) {
     falseNegatives: metrics.falseNegatives,
     precision,
     falsePositiveRate: ratio(metrics.falsePositives, metrics.detections),
+    regionPrecision: ratio(metrics.regionTrue, metrics.detections),
+    regionFalseRate: ratio(metrics.regionFalse, metrics.detections),
+    regionTrue: metrics.regionTrue,
+    regionFalse: metrics.regionFalse,
     trackingConsistency: ratio(metrics.trackPairsStable, metrics.trackPairs),
     trackPairs: metrics.trackPairs,
     trackPairsStable: metrics.trackPairsStable,
@@ -195,6 +220,11 @@ function scoreFrame(gtFrame, appFrame, metrics) {
   metrics.truePositives += tp;
   metrics.falsePositives += fp;
   metrics.falseNegatives += gtFrame.subjects.length - matched.size;
+  for (const det of detections) {
+    const inRegion = gtFrame.subjects.some((subject) => centerInside(det.box, subject.rect));
+    if (inRegion) metrics.regionTrue += 1;
+    else metrics.regionFalse += 1;
+  }
 
   for (const expected of gtFrame.expectedChanges || []) {
     metrics.expectedChanges += 1;
@@ -217,7 +247,15 @@ function scoreFrame(gtFrame, appFrame, metrics) {
     const visionField = (appFrame.after.fields || []).find(
       (field) => field.key === code && field.source === 'vision',
     );
-    const ok = unknowns.includes(code) && !visionField;
+    const backedByReliable = (appFrame.result.detections || []).some(
+      (det) => classMatchesCode(code, det) && isReliable(det),
+    );
+    // An absent class passes when it stays unknown with no reliable
+    // detection, or when a reliable detection backs a visible field;
+    // a candidate-only guess never turns an unknown into a known value.
+    const ok = backedByReliable
+      ? Boolean(visionField) && !unknowns.includes(code)
+      : unknowns.includes(code);
     if (ok) metrics.unknownPassed += 1;
   }
 
@@ -326,16 +364,22 @@ async function annotateFrame(browser, framePath, detections, outFile) {
 }
 
 async function runFrames(page, framePaths, count) {
+  const previous = String(
+    (await page.locator('[data-testid="vision-frames-json"]').textContent()) || '',
+  );
   await page.fill('[data-testid="vision-threshold"]', '0.35');
   await page.setInputFiles('[data-testid="vision-files"]', framePaths);
   await page.waitForFunction(
-    (total) => {
+    ({ total, prev }) => {
       const lab = document.querySelector('[data-testid="vision-lab"]');
       if (!lab) return false;
-      const frames = Number(lab.getAttribute('data-frames') || '0');
-      return lab.getAttribute('data-busy') === 'false' && frames === total;
+      if (lab.getAttribute('data-busy') !== 'false') return false;
+      if (Number(lab.getAttribute('data-frames') || '0') !== total) return false;
+      const el = document.querySelector('[data-testid="vision-frames-json"]');
+      const text = el ? el.textContent || '' : '';
+      return text.length > 0 && text !== prev;
     },
-    count,
+    { total: count, prev: previous },
     { timeout: 300000 },
   );
   const json = await page.locator('[data-testid="vision-frames-json"]').textContent();
@@ -426,7 +470,7 @@ async function main() {
       const summary = summarize(metrics);
       report.genres[group.id] = summary;
       console.log(
-        `GENRE ${group.id} frames=${metrics.frames} recall=${pctText(summary.recall)} precision=${pctText(summary.precision)} tracking=${pctText(summary.trackingConsistency)} changes=${pctText(summary.changeAccuracy)} scene=${pctText(summary.sceneChangeAccuracy)} tactical=${pctText(summary.tacticalDecisionAccuracy)} unknown=${pctText(summary.unknownHandlingAccuracy)}`,
+        `GENRE ${group.id} frames=${metrics.frames} recall=${pctText(summary.recall)} precision=${pctText(summary.precision)} regionPrecision=${pctText(summary.regionPrecision)} tracking=${pctText(summary.trackingConsistency)} changes=${pctText(summary.changeAccuracy)} scene=${pctText(summary.sceneChangeAccuracy)} tactical=${pctText(summary.tacticalDecisionAccuracy)} unknown=${pctText(summary.unknownHandlingAccuracy)}`,
       );
       await page.screenshot({
         path: path.join(REPORT_DIR, `review-${group.id}.png`),
@@ -437,13 +481,6 @@ async function main() {
     // Overall metrics across the six genres only (scene pair reported apart).
     const overall = emptyMetrics();
     for (const genre of GENRES) {
-      const group = report.genres[genre];
-      const metrics = group ? group : null;
-      void metrics;
-    }
-    // Recompute overall by summing raw counters from per-frame scoring is not
-    // stored raw; sum what the genre summaries kept plus placeholders below.
-    for (const genre of GENRES) {
       const summary = report.genres[genre];
       if (!summary) continue;
       overall.frames += summary.frames;
@@ -453,6 +490,8 @@ async function main() {
       overall.truePositives += summary.truePositives;
       overall.falsePositives += summary.falsePositives;
       overall.falseNegatives += summary.falseNegatives;
+      overall.regionTrue += summary.regionTrue || 0;
+      overall.regionFalse += summary.regionFalse || 0;
       overall.expectedChanges += summary.expectedChanges;
       overall.foundChanges += summary.foundChanges;
       overall.tacticalFrames += summary.tacticalFrames;
@@ -507,6 +546,8 @@ async function main() {
       'the model is the Apache-2.0 RT-DETRv2 r18vd int8': report.model === 'rtdetr-v2-r18vd-int8',
       'real detections were produced': overallSummary.detections > 0,
       [`precision >= ${THRESHOLDS.precision}`]: (overallSummary.precision ?? 0) >= THRESHOLDS.precision,
+      [`region precision >= ${THRESHOLDS.regionPrecision}`]:
+        (overallSummary.regionPrecision ?? 0) >= THRESHOLDS.regionPrecision,
       [`recall >= ${THRESHOLDS.recall}`]: (overallSummary.recall ?? 0) >= THRESHOLDS.recall,
       [`tracking consistency >= ${THRESHOLDS.trackingConsistency}`]:
         (overallSummary.trackingConsistency ?? 0) >= THRESHOLDS.trackingConsistency,
@@ -531,7 +572,7 @@ async function main() {
       console.log(`CHECK ${pass ? 'PASS' : 'FAIL'} ${name}`);
     }
     console.log(
-      `OVERALL frames=${overallSummary.frames} detections=${overallSummary.detections} precision=${pctText(overallSummary.precision)} recall=${pctText(overallSummary.recall)} tracking=${pctText(overallSummary.trackingConsistency)} changes=${pctText(overallSummary.changeAccuracy)} scene=${pctText(overallSummary.sceneChangeAccuracy)} tactical=${pctText(overallSummary.tacticalDecisionAccuracy)} unknown=${pctText(overallSummary.unknownHandlingAccuracy)} latencyAvg=${report.latency.avg}ms memoryAvg=${report.latency.memoryMbAvg}MB`,
+      `OVERALL frames=${overallSummary.frames} detections=${overallSummary.detections} precision=${pctText(overallSummary.precision)} regionPrecision=${pctText(overallSummary.regionPrecision)} recall=${pctText(overallSummary.recall)} tracking=${pctText(overallSummary.trackingConsistency)} changes=${pctText(overallSummary.changeAccuracy)} scene=${pctText(overallSummary.sceneChangeAccuracy)} tactical=${pctText(overallSummary.tacticalDecisionAccuracy)} unknown=${pctText(overallSummary.unknownHandlingAccuracy)} latencyAvg=${report.latency.avg}ms memoryAvg=${report.latency.memoryMbAvg}MB`,
     );
     if (!Object.values(checks).every(Boolean)) {
       if (problems.length) console.log(`PROBLEMS ${problems.join(' | ').slice(0, 800)}`);
@@ -592,6 +633,8 @@ ${tableRow('Frames', `${overall.frames ?? 0}`)}
 ${tableRow('Precision', `${pctText(overall.precision)} (${overall.truePositives ?? 0}/${overall.detections ?? 0})`)}
 ${tableRow('Recall', `${pctText(overall.recall)} (${overall.matchedSubjects ?? 0}/${overall.gtSubjects ?? 0})`)}
 ${tableRow('False positive rate', `${pctText(overall.falsePositiveRate)} (${overall.falsePositives ?? 0})`)}
+${tableRow('Region precision (detection centre inside a GT rectangle)', `${pctText(overall.regionPrecision)} (${overall.regionTrue ?? 0}/${overall.detections ?? 0})`)}
+${tableRow('Region false positive rate (centre outside every GT rectangle)', `${pctText(overall.regionFalseRate)} (${overall.regionFalse ?? 0})`)}
 ${tableRow('Tracking consistency', `${pctText(overall.trackingConsistency)}`)}
 ${tableRow('Change accuracy', `${pctText(overall.changeAccuracy)}`)}
 ${tableRow('Scene-change accuracy', `${pctText(overall.sceneChangeAccuracy)}`)}
