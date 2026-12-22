@@ -32,6 +32,8 @@ const FIXTURES = [
     expectedSituation: ['landscape', 'read on this device'],
     expectedAction: ['SPIKE PLANTED', 'objective'],
     expectedEvidence: ['SPIKE PLANTED', 'HEALTH'],
+    expectedDecision: ['SPIKE PLANTED', '1:45', 'HEALTH 100', 'AMMO 30 / 90'],
+    expectedState: ['SPIKE PLANTED', 'HEALTH 100', 'AMMO 30 / 90', '1:45', 'VALORANT'],
     expectedUncertainty: 'stage, mission or chapter was not verified',
   },
   {
@@ -49,6 +51,8 @@ const FIXTURES = [
     expectedSituation: ['landscape', 'read on this device'],
     expectedAction: ['LAP 3', 'objective'],
     expectedEvidence: ['LAP 3', 'KM/H 182'],
+    expectedDecision: ['LAP 3 / 5 POSITION 2', 'FUEL 62%', 'KM/H 182', 'GEAR 4'],
+    expectedState: ['LAP 3 / 5 POSITION 2', 'FUEL 62%', 'KM/H 182', 'GEAR 4', '1:45', 'Gran Turismo 7'],
     expectedUncertainty: 'stage, mission or chapter was not verified',
   },
   {
@@ -66,6 +70,8 @@ const FIXTURES = [
     expectedSituation: ['landscape', 'read on this device'],
     expectedAction: ['DEFEAT THE BOSS', 'objective'],
     expectedEvidence: ['DEFEAT THE BOSS', 'HP 340'],
+    expectedDecision: ['DEFEAT THE BOSS', 'FLASK 3', 'HP 340', 'FP 120'],
+    expectedState: ['DEFEAT THE BOSS', 'HP 340', 'FLASK 3', 'FP 120', '1:45', 'Elden Ring'],
     expectedUncertainty: 'stage, mission or chapter was not verified',
   },
   {
@@ -83,6 +89,8 @@ const FIXTURES = [
     expectedSituation: ['landscape', 'read on this device'],
     expectedAction: ['GOAL 1 - 0', 'objective'],
     expectedEvidence: ['GOAL 1 - 0', 'STAMINA 80'],
+    expectedDecision: ['Protect the GOAL 1 - 0 score', 'STAMINA 80', '72:14'],
+    expectedState: ['GOAL 1 - 0', 'STAMINA 80', '72:14', 'FC 27'],
     expectedUncertainty: 'stage, mission or chapter was not verified',
   },
   {
@@ -100,6 +108,8 @@ const FIXTURES = [
     expectedSituation: ['landscape', 'read on this device'],
     expectedAction: ['DESTROY THE ANCIENT', 'objective'],
     expectedEvidence: ['DESTROY THE ANCIENT', 'GOLD 1240'],
+    expectedDecision: ['DESTROY THE ANCIENT', 'GOLD 1240', 'LEVEL 12'],
+    expectedState: ['DESTROY THE ANCIENT', 'GOLD 1240', 'LEVEL 12', '3:20', 'Dota 2'],
     expectedUncertainty: 'stage, mission or chapter was not verified',
   },
   {
@@ -117,6 +127,8 @@ const FIXTURES = [
     expectedSituation: ['landscape', 'read on this device'],
     expectedAction: ['BUILD SHELTER', 'objective'],
     expectedEvidence: ['BUILD SHELTER', 'HUNGER 6'],
+    expectedDecision: ['BUILD SHELTER', 'HUNGER 6', 'HEALTH 20'],
+    expectedState: ['BUILD SHELTER', 'HUNGER 6', 'HEALTH 20', '1:45', 'Minecraft'],
     expectedUncertainty: 'stage, mission or chapter was not verified',
   },
 ];
@@ -289,7 +301,11 @@ async function runFixture(browser, fixture, catalogue) {
       text: element.textContent || '',
       source: element.getAttribute('data-source'),
       confidence: element.getAttribute('data-confidence'),
+      stateFields: element.getAttribute('data-state-fields') || '',
+      stateChanges: Number(element.getAttribute('data-state-changes') || 0),
+      decision: element.getAttribute('data-decision') || '',
     }));
+    const actionText = await page.locator('[data-testid="answer-action"]').innerText({ timeout: 5000 });
     const gameKnown = await page.locator('[data-testid="learning-panel"]').getAttribute('data-known');
 
     const pngWait = page.waitForEvent('download', { timeout: 10000 });
@@ -331,6 +347,20 @@ async function runFixture(browser, fixture, catalogue) {
       (answer.confidence !== 'medium' || match.confidence === 'confirmed') &&
       hasText(answer.text, fixture.expectedUncertainty) &&
       hasText(hudText, 'OCR');
+    const stateGrounded =
+      answer.stateFields.length > 0 &&
+      fixture.expectedState.every((part) => hasText(answer.stateFields, part)) &&
+      hasText(answer.text, 'HUD state');
+    const tacticalDecision =
+      actionText.trim().length > 0 &&
+      fixture.expectedDecision.every((part) => hasText(actionText, part)) &&
+      answer.decision !== '' &&
+      answer.decision !== 'none' &&
+      !/^Live coach/i.test(actionText.trim());
+    const unknownsStated =
+      hasText(answer.text, 'Visible enemies were not detected') &&
+      hasText(answer.text, fixture.expectedUncertainty);
+    const stateChangeClean = answer.stateChanges === 0;
     const checks = {
       ocrRead,
       gameIdentified,
@@ -340,6 +370,10 @@ async function runFixture(browser, fixture, catalogue) {
       actionGrounded,
       evidenceGrounded,
       confidenceHonest,
+      stateGrounded,
+      tacticalDecision,
+      unknownsStated,
+      stateChangeClean,
       annotatedPngValid,
       reportValid:
         reportHtml.startsWith('<!doctype html>') &&
@@ -353,7 +387,7 @@ async function runFixture(browser, fixture, catalogue) {
       timeout: 15000,
     }).catch(() => undefined);
     if (!Object.values(checks).every(Boolean)) {
-      log(`DETAIL ${fixture.id} match=${JSON.stringify(normalize(match.text).slice(0, 160))} answer=${JSON.stringify(normalize(answer.text).slice(0, 420))}`);
+      log(`DETAIL ${fixture.id} action=${JSON.stringify(normalize(actionText).slice(0, 260))} state=${JSON.stringify(answer.stateFields.slice(0, 300))} decision=${JSON.stringify(answer.decision)} match=${JSON.stringify(normalize(match.text).slice(0, 160))}`);
     }
     return {
       fixture: {
@@ -365,19 +399,25 @@ async function runFixture(browser, fixture, catalogue) {
         hudFacts: fixture.hud,
         timer: fixture.timer,
         question: fixture.question,
+        expectedDecision: fixture.expectedDecision,
+        expectedState: fixture.expectedState,
       },
       actual: {
         ocrStatus: analysis.ocrStatus,
         ocrEngine: analysis.ocrEngine,
         ocrLines: analysis.ocrLines,
         ocrText: analysis.ocrText.slice(0, 400),
+        hudText: normalize(hudText).slice(0, 400),
         detections: analysis.detections,
-        ocrText: normalize(hudText).slice(0, 400),
         matchedText: normalize(match.text).slice(0, 200),
         matchConfidence: match.confidence,
         answerSource: answer.source,
         answerConfidence: answer.confidence,
-        answerText: normalize(answer.text).slice(0, 1400),
+        actionText: normalize(actionText).slice(0, 500),
+        stateFields: answer.stateFields.slice(0, 500),
+        stateChanges: answer.stateChanges,
+        decision: answer.decision,
+        answerText: normalize(answer.text).slice(0, 1600),
         gameKnown,
         annotatedPngBytes: pngBytes.length,
         reportBytes: reportHtml.length,
@@ -431,6 +471,10 @@ async function runFixture(browser, fixture, catalogue) {
     'actionGrounded',
     'evidenceGrounded',
     'confidenceHonest',
+    'stateGrounded',
+    'tacticalDecision',
+    'unknownsStated',
+    'stateChangeClean',
     'annotatedPngValid',
     'reportValid',
     'sourceLocal',

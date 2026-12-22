@@ -350,6 +350,12 @@ function topicOf(screenshot: ScreenshotRead | null): string {
       confidence: string;
       stepCount: number;
       firstStep: string;
+      action: string;
+      ruleIds: string[];
+      tactical: boolean;
+      supplementaryLive: boolean;
+      stateFields: number;
+      stateSummary: string;
       warnings: string[];
       evidence: string[];
     } | null;
@@ -564,18 +570,66 @@ function topicOf(screenshot: ScreenshotRead | null): string {
         : answer.warnings.some((line) => /did not cite the visible HUD/i.test(line)) &&
           hasText(answer.steps[0] || '', screenshot.objectiveText));
     checks.liveEvidenceNamed = answer.evidence.some((line) => line.startsWith('Live coach:'));
+    const stateFields = answer.state?.fields || [];
+    const requiredKeys = ['objective', 'health', 'resources', 'timer'];
+    const usedKeys = requiredKeys.filter((key) => stateFields.some((field) => field.key === key));
+    const decisionUsesHud =
+      usedKeys.length === requiredKeys.length &&
+      stateFields
+        .filter((field) => requiredKeys.includes(field.key))
+        .every((field) => hasText(answer.recommendedAction, field.value));
+    const ruleIds = answer.decision?.ruleIds || [];
+    const decisionFromState =
+      answer.decision?.from === 'tactical' &&
+      ruleIds.length > 0 &&
+      answer.recommendedAction === answer.decision?.action &&
+      decisionUsesHud;
+    const attachedLiveStep = answer.steps.find((line) =>
+      line.toLowerCase().startsWith('live coach reference:'),
+    );
+    const liveSupplementary = tied
+      ? !/^live coach reference:/i.test(answer.steps[0] || '') &&
+        (!attachedLiveStep || /^live coach reference:/i.test(attachedLiveStep))
+      : true;
+    const decisionNotWebSummary =
+      Boolean(answer.recommendedAction) &&
+      answer.recommendedAction !== live.structured.summary &&
+      !/^live coach/i.test(answer.recommendedAction.trim()) &&
+      Boolean(answer.decision?.reason) &&
+      (attachedLiveStep === undefined || /^Live coach reference:/i.test(attachedLiveStep));
+    const unknownsStated =
+      answer.uncertainties.some((line) => /Visible enemies were not detected/i.test(line)) &&
+      answer.uncertainties.some((line) => /stage, mission or chapter was not verified/i.test(line));
+    checks.decisionFromState = decisionFromState;
+    checks.decisionUsesHud = decisionUsesHud;
+    checks.liveSupplementary = liveSupplementary;
+    checks.decisionNotWebSummary = decisionNotWebSummary;
+    checks.unknownsStated = unknownsStated;
     report.answer = {
       source: answer.source,
       tied,
       confidence: answer.confidence,
       stepCount: answer.steps.length,
       firstStep: String(answer.steps[0] || '').slice(0, 240),
+      action: String(answer.recommendedAction || '').slice(0, 500),
+      ruleIds,
+      tactical: answer.decision?.from === 'tactical',
+      supplementaryLive: tied,
+      stateFields: stateFields.length,
+      stateSummary: answer.state?.summary || '',
       warnings: answer.warnings.slice(0, 6),
       evidence: answer.evidence.slice(0, 6),
     };
-    log(`ANSWER tied=${tied} confidence=${answer.confidence} firstStep="${report.answer.firstStep.slice(0, 80)}"`);
+    log(`ANSWER tied=${tied} confidence=${answer.confidence} tactical=${answer.decision?.from === 'tactical'} rules=${ruleIds.join(',')} firstStep="${report.answer.firstStep.slice(0, 80)}"`);
+    log(`ACTION ${report.answer.action}`);
+    log(`STATE ${report.answer.stateSummary}`);
     if (!checks.tieClaimHonest) fail('live answer: the tie between the answer and the visible HUD was misreported');
     if (!checks.liveEvidenceNamed) fail('live answer: the live evidence line is missing');
+    if (!checks.decisionFromState) fail('decision: the tactical decision from the measured state is missing');
+    if (!checks.decisionUsesHud) fail('decision: a measured HUD value (objective/health/ammo/timer) is missing from the decision');
+    if (!checks.liveSupplementary) fail('decision: the live step replaced the tactical decision instead of supplementing it');
+    if (!checks.decisionNotWebSummary) fail('decision: the answer reads as the web summary, not the tactical decision');
+    if (!checks.unknownsStated) fail('honesty: the answer does not state the unknown enemies and the unverified stage');
 
     // 6. A follow-up carries the previous turn in its prompt.
     const followUpQuestion = 'What should I do right after that?';
@@ -706,6 +760,11 @@ function topicOf(screenshot: ScreenshotRead | null): string {
     'influenceDiffers',
     'tieClaimHonest',
     'liveEvidenceNamed',
+    'decisionFromState',
+    'decisionUsesHud',
+    'liveSupplementary',
+    'decisionNotWebSummary',
+    'unknownsStated',
     'followUpAnswered',
     'followUpHonest',
     'timeoutReturnedNull',

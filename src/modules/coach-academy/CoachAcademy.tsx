@@ -506,6 +506,7 @@ export function CoachAcademy() {
             screenshotName: currentRead?.name || null,
             answeredAt: Date.now(),
             answer: result,
+            state: result.state || null,
           };
           setTurns((previous) => [...previous, turn]);
           setStage(run, 'ready', 'done');
@@ -617,6 +618,7 @@ export function CoachAcademy() {
           screenshotName: currentRead?.name || null,
           answeredAt: Date.now(),
           answer: nextAnswer,
+          state: nextAnswer.state || null,
         };
         setTurns((previous) => {
           if (options.replaceLast && previous.length > 0) {

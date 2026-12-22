@@ -181,6 +181,75 @@ export interface VideoGuide {
   thumbnail: string;
 }
 
+export type GameStateKey =
+  | 'game'
+  | 'objective'
+  | 'health'
+  | 'resources'
+  | 'timer'
+  | 'score'
+  | 'playerStatus'
+  | 'visibleEnemies'
+  | 'visibleTeammates';
+
+export interface GameStateField {
+  key: GameStateKey;
+  value: string;
+  confidence: number;
+  source: 'ocr' | 'pixel' | 'game-match' | 'derived';
+  at: string;
+  confirmed: boolean;
+  box?: Rect;
+}
+
+export interface GameStateMetrics {
+  health?: { current: number; max: number | null };
+  ammo?: { current: number; reserve: number | null };
+  timerSeconds?: number;
+  score?: { left: number; right: number | null };
+  counters: Record<string, number>;
+  enemies?: number;
+  teammates?: number;
+}
+
+/** The measured state of the game at one screenshot, with its evidence. */
+export interface GameState {
+  fields: GameStateField[];
+  metrics: GameStateMetrics;
+  readAt: string;
+  summary: string;
+  confidence: 'high' | 'medium' | 'low';
+  unknowns: string[];
+  gameName: string;
+}
+
+export interface StateChange {
+  key: GameStateKey;
+  before: string;
+  after: string;
+  kind: 'changed' | 'appeared' | 'disappeared';
+  delta?: string;
+  at: string;
+}
+
+export interface DecisionReview {
+  previousAction: string;
+  observation: string;
+  evidence: string[];
+  verified: boolean;
+}
+
+export interface TacticalDecision {
+  from: 'tactical';
+  action: string;
+  reason: string;
+  evidence: string[];
+  ruleIds: string[];
+  risks: string[];
+  priorities: string[];
+  confidence: 'high' | 'medium' | 'low';
+}
+
 export interface CoachAnswer {
   source: 'live' | 'local';
   language: string;
@@ -202,6 +271,10 @@ export interface CoachAnswer {
   followUps: string[];
   videoGuides: VideoGuide[];
   markdown: string;
+  state?: GameState;
+  changes?: StateChange[];
+  review?: DecisionReview;
+  decision?: TacticalDecision;
   rawStructured?: {
     summary?: string;
     steps?: string[];
@@ -217,6 +290,7 @@ export interface CoachTurn {
   screenshotName: string | null;
   answeredAt: number;
   answer: CoachAnswer;
+  state?: GameState | null;
 }
 
 export interface CoachRequestContext {

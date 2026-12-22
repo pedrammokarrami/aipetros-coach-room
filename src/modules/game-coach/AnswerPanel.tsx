@@ -73,6 +73,11 @@ export function AnswerPanel({ answer, t, busy, onFollowUp }: AnswerPanelProps) {
       data-testid="coach-answer"
       data-source={answer.source}
       data-confidence={answer.confidence}
+      data-state-fields={answer.state?.fields
+        .map((field) => `${field.key}=${field.value} [${Math.round(field.confidence * 100)}% ${field.source}]`)
+        .join('; ') || ''}
+      data-state-changes={answer.changes?.length || 0}
+      data-decision={answer.decision?.ruleIds.join(',') || 'none'}
       dir="auto"
       className="flex flex-col gap-3"
     >
@@ -129,17 +134,17 @@ export function AnswerPanel({ answer, t, busy, onFollowUp }: AnswerPanelProps) {
       </Section>
 
       <Section title={t('answer.problem')} icon={<AlertCircle className="h-3.5 w-3.5 text-amber-300" />} tone="amber">
-        <p dir="auto" className="text-[12.5px] leading-relaxed text-slate-100">{answer.problem}</p>
+        <p data-testid="answer-problem" dir="auto" className="text-[12.5px] leading-relaxed text-slate-100">{answer.problem}</p>
       </Section>
 
       <Section title={t('answer.action')} icon={<Wrench className="h-3.5 w-3.5 text-emerald-300" />} tone="emerald">
-        <p dir="auto" className="text-[13px] leading-relaxed font-semibold text-white">{answer.recommendedAction}</p>
+        <p data-testid="answer-action" dir="auto" className="text-[13px] leading-relaxed font-semibold text-white">{answer.recommendedAction}</p>
       </Section>
 
       <Section title={t('answer.steps')} icon={<ListChecks className="h-3.5 w-3.5 text-cyan-300" />}>
         <ol className="flex flex-col gap-2">
           {answer.steps.map((step, index) => (
-            <li key={`${index}-${step}`} className="flex items-start gap-2.5">
+            <li key={`${index}-${step}`} data-testid="answer-step" className="flex items-start gap-2.5">
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-cyan-400/15 text-[10px] font-bold text-cyan-200">
                 {index + 1}
               </span>

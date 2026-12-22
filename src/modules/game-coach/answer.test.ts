@@ -143,7 +143,7 @@ function livePayload(overrides: Partial<LiveCoachPayload['structured']> = {}): L
   };
 }
 
-test('a live answer that cites the visible objective is used as the live steps', () => {
+test('a live answer that cites the visible objective becomes supplementary; the decision stays tactical', () => {
   const payload = livePayload();
   const screenshot = read({
     objectiveText: 'SPIKE PLANTED',
@@ -158,8 +158,16 @@ test('a live answer that cites the visible objective is used as the live steps',
     screenshot,
   });
   assert.equal(answer.source, 'live');
-  assert.ok(answer.steps[0].includes('Hold the doorway'));
-  assert.equal(answer.confidence, 'high');
+  assert.ok(answer.recommendedAction.includes('SPIKE PLANTED'), 'the tactical decision leads');
+  assert.equal(answer.recommendedAction, answer.decision!.action);
+  assert.equal(answer.decision!.from, 'tactical');
+  assert.ok(answer.decision!.ruleIds.includes('fps-planted'));
+  assert.ok(answer.steps[0].includes('SPIKE PLANTED'), 'the tactical steps lead');
+  assert.ok(
+    answer.steps.some((line) => line.startsWith('Live coach reference: Hold the doorway')),
+    'the tied live step is kept as supplementary reference',
+  );
+  assert.equal(answer.confidence, 'medium');
   assert.equal(
     answer.warnings.some((line) => /live coach did not answer/i.test(line)),
     false,
@@ -248,7 +256,14 @@ test('the HUD read from the screenshot travels in the live request and the groun
     assert.ok(sent.includes('never invent'));
     assert.equal(body.game, 'VALORANT');
     assert.equal(answer.source, 'live');
-    assert.ok(answer.steps[0].includes('Hold the doorway'), 'the grounded live steps are used');
+    assert.ok(answer.recommendedAction.includes('SPIKE PLANTED'), 'the decision is the tactical one');
+    assert.ok(answer.steps[0].includes('SPIKE PLANTED'), 'the tactical steps lead');
+    assert.ok(
+      answer.steps.some((line) => line.startsWith('Live coach reference: Hold the doorway')),
+      'the tied live step is kept as supplementary reference',
+    );
+    assert.equal(answer.decision?.from, 'tactical');
+    assert.ok((answer.decision?.ruleIds.length || 0) > 0);
     assert.ok(answer.evidence.some((line) => line.includes('Live coach')));
     assert.equal(
       answer.warnings.some((line) => /did not cite the visible HUD/i.test(line)),
@@ -257,4 +272,148 @@ test('the HUD read from the screenshot travels in the live request and the groun
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('a changed HUD changes the decision and the previous decision is reviewed from evidence only', async () => {
+  const first = read({
+    ocr: {
+      status: 'native',
+      engine: 'browser TextDetector',
+      lines: [
+        { id: 'l1', text: 'SPIKE PLANTED', confidence: 0.82, box: { x: 0.4, y: 0.05, w: 0.2, h: 0.05 } },
+        { id: 'l2', text: 'HEALTH 100', confidence: 0.84, box: { x: 0.05, y: 0.9, w: 0.2, h: 0.06 } },
+        { id: 'l3', text: 'AMMO 30 / 90', confidence: 0.83, box: { x: 0.75, y: 0.9, w: 0.2, h: 0.06 } },
+      ],
+    },
+    detections: [
+      ...read().detections,
+      {
+        id: 'ocr-health',
+        kind: 'health',
+        box: { x: 0.05, y: 0.9, w: 0.2, h: 0.06 },
+        label: 'Health value (OCR)',
+        detail: 'OCR read a health value: "HEALTH 100"',
+        confidence: 0.84,
+        evidence: 'ocr',
+        text: 'HEALTH 100',
+      },
+      {
+        id: 'ocr-ammo',
+        kind: 'ammo',
+        box: { x: 0.75, y: 0.9, w: 0.2, h: 0.06 },
+        label: 'Ammo value (OCR)',
+        detail: 'OCR read an ammo value: "AMMO 30 / 90"',
+        confidence: 0.83,
+        evidence: 'ocr',
+        text: 'AMMO 30 / 90',
+      },
+    ],
+  });
+  const firstAnswer = await buildCoachAnswer({
+    question: 'What should I do next?',
+    language: 'en',
+    gameMatch: match,
+    screenshot: first,
+    history: [],
+  });
+  assert.ok(firstAnswer.recommendedAction.includes('SPIKE PLANTED'));
+  assert.ok(firstAnswer.state!.fields.some((field) => field.key === 'health' && field.value === 'HEALTH 100'));
+  const firstTurn = {
+    id: 'turn-1',
+    question: 'What should I do next?',
+    screenshotId: first.id,
+    screenshotName: first.name,
+    answeredAt: 1,
+    answer: firstAnswer,
+    state: firstAnswer.state || null,
+  };
+
+  const second = read({
+    ocr: {
+      status: 'native',
+      engine: 'browser TextDetector',
+      lines: [
+        { id: 'l1b', text: 'SPIKE PLANTED', confidence: 0.82, box: { x: 0.4, y: 0.05, w: 0.2, h: 0.05 } },
+        { id: 'l2b', text: 'HEALTH 18', confidence: 0.84, box: { x: 0.05, y: 0.9, w: 0.2, h: 0.06 } },
+        { id: 'l3b', text: 'AMMO 4 / 12', confidence: 0.83, box: { x: 0.75, y: 0.9, w: 0.2, h: 0.06 } },
+      ],
+    },
+    detections: [
+      {
+        id: 'ocr-1b',
+        kind: 'objective',
+        box: { x: 0.4, y: 0.05, w: 0.2, h: 0.05 },
+        label: 'Objective text (OCR)',
+        detail: 'OCR read "SPIKE PLANTED"',
+        confidence: 0.82,
+        evidence: 'ocr',
+        text: 'SPIKE PLANTED',
+      },
+      {
+        id: 'ocr-health-2',
+        kind: 'health',
+        box: { x: 0.05, y: 0.9, w: 0.2, h: 0.06 },
+        label: 'Health value (OCR)',
+        detail: 'OCR read a health value: "HEALTH 18"',
+        confidence: 0.84,
+        evidence: 'ocr',
+        text: 'HEALTH 18',
+      },
+      {
+        id: 'ocr-ammo-2',
+        kind: 'ammo',
+        box: { x: 0.75, y: 0.9, w: 0.2, h: 0.06 },
+        label: 'Ammo value (OCR)',
+        detail: 'OCR read an ammo value: "AMMO 4 / 12"',
+        confidence: 0.83,
+        evidence: 'ocr',
+        text: 'AMMO 4 / 12',
+      },
+    ],
+  });
+  const secondAnswer = await buildCoachAnswer({
+    question: 'What should I do now?',
+    language: 'en',
+    gameMatch: match,
+    screenshot: second,
+    history: [firstTurn],
+  });
+  assert.notEqual(secondAnswer.recommendedAction, firstAnswer.recommendedAction);
+  assert.ok(secondAnswer.recommendedAction.includes('18'), 'the new health value is used in the decision');
+  assert.ok(secondAnswer.recommendedAction.includes('AMMO 4 / 12'), 'the new ammo value is shown');
+  assert.equal(secondAnswer.decision?.ruleIds[0], 'critical-health');
+  assert.ok(secondAnswer.decision?.ruleIds.includes('low-ammo'));
+  assert.ok(
+    secondAnswer.changes?.some((change) => change.key === 'health' && change.before === 'HEALTH 100' && change.after === 'HEALTH 18'),
+    'the health change is recorded',
+  );
+  assert.ok(
+    secondAnswer.changes?.some((change) => change.key === 'resources' && change.after === 'AMMO 4 / 12'),
+  );
+  assert.equal(secondAnswer.review?.verified, true);
+  assert.ok(secondAnswer.review?.observation.includes('HEALTH 100') && secondAnswer.review?.observation.includes('HEALTH 18'));
+  assert.ok(secondAnswer.alternative.includes('Previous decision'));
+
+  const secondTurn = {
+    id: 'turn-2',
+    question: 'What should I do now?',
+    screenshotId: second.id,
+    screenshotName: second.name,
+    answeredAt: 2,
+    answer: secondAnswer,
+    state: secondAnswer.state || null,
+  };
+  const repeatAnswer = await buildCoachAnswer({
+    question: 'And now?',
+    language: 'en',
+    gameMatch: match,
+    screenshot: second,
+    history: [firstTurn, secondTurn],
+  });
+  assert.equal(repeatAnswer.changes?.length || 0, 0);
+  assert.equal(repeatAnswer.review?.verified, false);
+  assert.ok(
+    repeatAnswer.review?.observation.includes('cannot be verified'),
+    'the same HUD does not prove the previous decision succeeded',
+  );
 });

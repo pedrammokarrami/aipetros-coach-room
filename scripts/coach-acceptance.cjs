@@ -79,7 +79,7 @@ function watchProblems(page, notes) {
   return problems;
 }
 
-async function hudScreenshot(context, title, objective, name = 'hud.png') {
+async function hudScreenshot(context, title, objective, name = 'hud.png', hudValues = { health: 'HEALTH 100', ammo: 'AMMO 30 / 90' }) {
   const hud = await context.newPage();
   try {
     await step('hud viewport', () => hud.setViewportSize({ width: 1280, height: 720 }), 5000);
@@ -95,8 +95,8 @@ async function hudScreenshot(context, title, objective, name = 'hud.png') {
       </div>
       <div style="position:absolute;left:50%;top:26px;transform:translateX(-50%);padding:10px 22px;border:2px solid #38bdf8;background:rgba(4,12,22,.9);border-radius:10px;font-size:26px;font-weight:800;letter-spacing:.08em">${title}</div>
       <div style="position:absolute;left:50%;top:98px;transform:translateX(-50%);font-size:34px;font-weight:900;color:#fbbf24">${objective}</div>
-      <div style="position:absolute;left:45px;bottom:34px;padding:12px 22px;border:3px solid #f87171;background:rgba(4,12,22,.9);border-radius:10px;font-size:32px;font-weight:900;color:#fca5a5">HEALTH 100</div>
-      <div style="position:absolute;right:45px;bottom:34px;padding:12px 22px;border:3px solid #38bdf8;background:rgba(4,12,22,.9);border-radius:10px;font-size:32px;font-weight:900;color:#7dd3fc">AMMO 30 / 90</div>
+      <div style="position:absolute;left:45px;bottom:34px;padding:12px 22px;border:3px solid #f87171;background:rgba(4,12,22,.9);border-radius:10px;font-size:32px;font-weight:900;color:#fca5a5">${hudValues.health}</div>
+      <div style="position:absolute;right:45px;bottom:34px;padding:12px 22px;border:3px solid #38bdf8;background:rgba(4,12,22,.9);border-radius:10px;font-size:32px;font-weight:900;color:#7dd3fc">${hudValues.ammo}</div>
       <div style="position:absolute;left:50%;top:50%;width:14px;height:14px;border:3px solid #e2e8f0;border-radius:50%;transform:translate(-50%,-50%)"></div>
       <div style="position:absolute;left:0;top:0;right:0;bottom:0;background:linear-gradient(180deg,rgba(7,17,28,.06),rgba(2,6,12,.32))"></div>
     </div>
@@ -252,6 +252,22 @@ async function runProfile(browser, profile, notes) {
     'the answer should say the stage was not verified',
   );
   checks.uncertaintyStated = true;
+
+  // The measured HUD reaches the answer: the state fields and the decision.
+  const stateFields = (await answer.getAttribute('data-state-fields')) || '';
+  const decisionRules = (await answer.getAttribute('data-decision')) || '';
+  const actionText = await page.locator('[data-testid="answer-action"]').innerText({ timeout: 5000 });
+  assert.ok(/objective=SPIKE PLANTED/i.test(stateFields), `the state carries the objective, got "${stateFields}"`);
+  assert.ok(/health=HEALTH 100/i.test(stateFields), 'the state carries health 100');
+  assert.ok(/resources=AMMO 30\s*\/\s*90/i.test(stateFields), 'the state carries the ammo value');
+  assert.ok(/game=VALORANT/i.test(stateFields), 'the state carries the game identity');
+  assert.ok(stateFields.split('; ').some((part) => /%/.test(part)), 'every field left for the decision keeps its confidence');
+  assert.ok(decisionRules !== '' && decisionRules !== 'none', 'a tactical rule decided the answer');
+  assert.ok(/SPIKE PLANTED/i.test(actionText), `the decision cites the objective, got "${actionText}"`);
+  assert.ok(/HEALTH 100/i.test(actionText), 'the decision cites the health value');
+  assert.ok(/AMMO 30\s*\/\s*90/i.test(actionText), 'the decision cites the ammo value');
+  checks.stateFields = true;
+  checks.decisionGrounded = true;
 
   await waitVisible(page, 'screenshot-surface', 6000);
   const hudReading = await page
@@ -511,6 +527,103 @@ async function runOcrFallback(browser, notes) {
   return { ocrUnavailable: true, localFallback: true, noFabricatedOcr: true };
 }
 
+async function runStateChange(browser, notes) {
+  log('STATE CHANGE');
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const problems = watchProblems(page, notes);
+  const firstImage = await hudScreenshot(context, 'VALORANT', 'SPIKE PLANTED', 'state-a.png', {
+    health: 'HEALTH 100',
+    ammo: 'AMMO 30 / 90',
+  });
+  await openWorkspace(page);
+  await page.waitForFunction(
+    () => !!document.querySelector('[data-testid="game-select"] option[value="valorant"]'),
+    null,
+    { timeout: 8000 },
+  );
+  await page.locator('[data-testid="game-select"]').selectOption('valorant', { timeout: 5000 });
+  await page.locator('[data-testid="creation-input"]').fill('What should I do next?', { timeout: 5000 });
+  await page.locator('[data-testid="media-input"]').setInputFiles(firstImage, { timeout: 5000 });
+  await waitFor(
+    page,
+    () => document.querySelector('[data-testid="media-analysis"]')?.getAttribute('data-ready') === 'true',
+    null,
+    35000,
+    'the first HUD should be read on the device',
+  );
+  await step('submit the first state', () => page.locator('[data-testid="creation-submit"]').click({ timeout: 5000 }), 6000);
+  await waitFor(
+    page,
+    () => document.querySelector('[data-testid="coach-page"]')?.getAttribute('data-phase') === 'preview',
+    null,
+    45000,
+    'the first state answer should open',
+  );
+  await waitVisible(page, 'coach-answer', 6000);
+  const answer = page.locator('[data-testid="coach-answer"]');
+  const actionA = await page.locator('[data-testid="answer-action"]').innerText({ timeout: 5000 });
+  const stateA = (await answer.getAttribute('data-state-fields')) || '';
+  assert.ok(/SPIKE PLANTED/i.test(actionA), `the first decision cites the objective, got "${actionA}"`);
+  assert.ok(/HEALTH 100/i.test(actionA), 'the first decision cites health 100');
+  assert.ok(/AMMO 30\s*\/\s*90/i.test(actionA), 'the first decision cites ammo 30 / 90');
+  assert.ok(/health=HEALTH 100/i.test(stateA), 'the first state measures health 100');
+
+  const secondImage = await hudScreenshot(context, 'VALORANT', 'SPIKE PLANTED', 'state-b.png', {
+    health: 'HEALTH 18',
+    ammo: 'AMMO 4 / 12',
+  });
+  await step(
+    'attach the changed HUD',
+    () => page.locator('[data-testid="second-media-input"]').setInputFiles(secondImage, { timeout: 5000 }),
+    6000,
+  );
+  await waitFor(
+    page,
+    () => {
+      const element = document.querySelector('[data-testid="coach-answer"]');
+      const fields = element?.getAttribute('data-state-fields') || '';
+      const changes = Number(element?.getAttribute('data-state-changes') || 0);
+      return /HEALTH 18/i.test(fields) && changes >= 2;
+    },
+    null,
+    60000,
+    'the changed HUD should be read and compared with the previous state',
+  );
+  const actionB = await page.locator('[data-testid="answer-action"]').innerText({ timeout: 5000 });
+  const stateB = (await answer.getAttribute('data-state-fields')) || '';
+  const changesB = Number((await answer.getAttribute('data-state-changes')) || 0);
+  const decisionB = (await answer.getAttribute('data-decision')) || '';
+  const answerB = await answer.innerText({ timeout: 5000 });
+  assert.notEqual(stateB, stateA, 'the state fields change with the HUD');
+  assert.ok(/health=HEALTH 18/i.test(stateB), 'the new health 18 is measured');
+  assert.ok(/resources=AMMO 4\s*\/\s*12/i.test(stateB), 'the new ammo 4 / 12 is measured');
+  assert.ok(changesB >= 2, `the health and ammo changes are recorded (${changesB})`);
+  assert.notEqual(actionB, actionA, 'the changed HUD changes the decision');
+  assert.ok(/18/i.test(actionB), `the decision uses the new health value, got "${actionB}"`);
+  assert.ok(/AMMO 4\s*\/\s*12/i.test(actionB), 'the decision shows the new ammo value');
+  assert.ok(/critical-health/i.test(decisionB), 'the critical health rule decides');
+  assert.ok(/low-ammo/i.test(decisionB), 'the low ammo rule is part of the plan');
+  assert.ok(/State change/i.test(answerB), 'the change is shown in the answer');
+  assert.ok(/HEALTH 100/i.test(answerB) && /HEALTH 18/i.test(answerB), 'the change keeps both values');
+  assert.ok(/Previous decision/i.test(answerB) && /Review/i.test(answerB), 'the previous decision is reviewed');
+  assert.ok(/stage, mission or chapter was not verified/i.test(answerB), 'the stage uncertainty is still stated');
+  assert.ok(/Visible enemies were not detected/i.test(answerB), 'no enemy is claimed when none was detected');
+  assert.deepEqual(problems, [], `no app console or page errors: ${problems.join(' | ')}`);
+  await page.screenshot({ path: path.join(REPORT_DIR, 'evidence-state-change.png'), timeout: 15000 }).catch(() => undefined);
+  await context.close();
+  log('STATE CHANGE PASSED');
+  return {
+    stateChanged: stateB !== stateA,
+    decisionChanged: actionB !== actionA,
+    numbersUsed: /18/.test(actionB) && /AMMO 4\s*\/\s*12/i.test(actionB),
+    stateChanges: changesB,
+    decisionRules: decisionB,
+    firstAction: actionA.slice(0, 200),
+    secondAction: actionB.slice(0, 200),
+  };
+}
+
 (async () => {
   fs.mkdirSync(REPORT_DIR, { recursive: true });
   const notes = { networkConsoleErrors: 0 };
@@ -537,6 +650,12 @@ async function runOcrFallback(browser, notes) {
     } catch (error) {
       failure = failure || `ocr-fallback: ${error.message}`;
       results['ocr-fallback'] = { error: error.message };
+    }
+    try {
+      results['state-change'] = await runStateChange(browser, notes);
+    } catch (error) {
+      failure = failure || `state-change: ${error.message}`;
+      results['state-change'] = { error: error.message };
     }
   } finally {
     await Promise.race([browser.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 8000))]);

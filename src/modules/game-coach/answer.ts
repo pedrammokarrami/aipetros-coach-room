@@ -1,14 +1,20 @@
 /**
- * The answer engine: live coach first, an honest local reading second.
+ * The answer engine: the measured game state and the tactical plan first;
+ * the live coach (a web search) as supplementary reference only.
  *
  * It produces the ten sections the workspace shows, in the visitor's language.
  * Every claim names its evidence: an OCR line, a measured pixel candidate,
- * the live coach, or the game reference. When something is not proven by the
- * image, it is listed under uncertainties instead of being presented as fact.
+ * the live coach, or the game reference. The decision and the steps come
+ * from the tactical rules applied to the HUD state; a live answer only adds
+ * supplementary reference lines when it cites the visible HUD. When
+ * something is not proven by the image it is listed under uncertainties
+ * instead of being presented as fact.
  */
-import { translateTexts } from '../coach-academy/translate';
+import { translateTexts } from '../modules/coach-academy/translate';
 import { askLiveCoach, type LiveCoachPayload } from './coach-api';
 import { buildCoachPrompt, followUpQuestions } from './prompt';
+import { readGameState, compareStates, reviewDecision, stateSummary } from './state';
+import { planTactics } from './tactics';
 import { extractVideoGuides } from './videos';
 import type {
   CoachAnswer,
@@ -16,7 +22,9 @@ import type {
   CoachTurn,
   GameMatch,
   GameRecord,
+  GameState,
   ScreenshotRead,
+  StateChange,
   VideoGuide,
 } from './types';
 
@@ -30,10 +38,6 @@ function pick(language: string, en: string, fa: string): string {
 
 function cleanText(value: string): string {
   return String(value || '').replace(/\s+/g, ' ').trim();
-}
-
-function listOr<T>(items: T[], fallback: T[]): T[] {
-  return items.length ? items : fallback;
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -81,17 +85,6 @@ function evidenceOf(read: ScreenshotRead | null): string[] {
     );
   } else if (read.ocr.status === 'unavailable') {
     evidence.push(`OCR unavailable: ${read.ocr.error || 'no text was read'}`);
-  }
-  if (read.detections.length > 0) {
-    evidence.push(
-      read.detections
-        .slice(0, 6)
-        .map(
-          (entry) =>
-            `${entry.kind} [${entry.evidence}, ${Math.round(entry.confidence * 100)}%]: ${cleanText(entry.text || entry.label)}`,
-        )
-        .join('; '),
-    );
   }
   return evidence;
 }
@@ -142,19 +135,83 @@ export function liveAnswerReferencesEvidence(
   return tokens.some((token) => text.includes(token));
 }
 
+function stateFieldLines(state: GameState, language: string): string[] {
+  return state.fields.map((field) =>
+    pick(
+      language,
+      `HUD ${field.key}: "${field.value}" (${Math.round(field.confidence * 100)}% ${field.source}${field.confirmed ? '' : ', unconfirmed'}, read ${field.at})`,
+      `HUD ${field.key}: «${field.value}» (${Math.round(field.confidence * 100)}٪ ${field.source}${field.confirmed ? '' : '، تأییدنشده'}، خوانده‌شده در ${field.at})`,
+    ),
+  );
+}
+
+function stateEvidenceLines(state: GameState, language: string): string[] {
+  return state.fields.map((field) =>
+    pick(
+      language,
+      `HUD state ${field.key}: "${field.value}" (${Math.round(field.confidence * 100)}% ${field.source}${field.confirmed ? '' : ', unconfirmed'}, read ${field.at})`,
+      `وضعیت HUD ${field.key}: «${field.value}» (${Math.round(field.confidence * 100)}٪ ${field.source}${field.confirmed ? '' : '، تأییدنشده'}، خوانده‌شده در ${field.at})`,
+    ),
+  );
+}
+
+function changeLines(changes: StateChange[], language: string): string[] {
+  return changes.map((change) =>
+    pick(
+      language,
+      `State change: ${change.key} "${change.before}" → "${change.after}"${change.delta ? ` (${change.delta})` : ''}`,
+      `تغییر وضعیت: ${change.key} از «${change.before}» به «${change.after}»${change.delta ? ` (${change.delta})` : ''}`,
+    ),
+  );
+}
+
 function localSections(params: {
   question: string;
   language: string;
   gameMatch: GameMatch;
   screenshot: ScreenshotRead | null;
+  history?: CoachTurn[];
   liveAnswered?: boolean;
 }): Omit<CoachAnswer, 'language' | 'gameName' | 'gameId' | 'templateKey' | 'sources' | 'videoGuides' | 'followUps' | 'markdown' | 'rawStructured'> {
   const { question, language, gameMatch, screenshot, liveAnswered = false } = params;
+  const history = params.history || [];
   const game = gameMatch.game;
   const fa = isFa(language);
+  const state = readGameState(screenshot, gameMatch);
+  const previousTurn = history.length ? history[history.length - 1] : null;
+  const previousState = previousTurn
+    ? previousTurn.state || previousTurn.answer?.state || null
+    : null;
+  const changes = compareStates(previousState, state);
+  const review = reviewDecision({
+    previousTurn,
+    previousState,
+    currentState: state,
+    changes,
+    language,
+  });
+  const plan = planTactics({ state, game, gameMatch, language, review, history });
+  const ocrMissing =
+    !screenshot ||
+    (screenshot.ocr.status !== 'native' && screenshot.ocr.status !== 'tesseract') ||
+    screenshot.ocr.lines.length === 0;
+  const objectiveText =
+    state.fields.find((field) => field.key === 'objective')?.value || '';
+
   const whatISee: string[] = [];
   if (screenshot) {
     whatISee.push(...screenshot.facts);
+    whatISee.push(...stateFieldLines(state, language));
+    if (review) {
+      whatISee.push(
+        pick(
+          language,
+          `Previous decision: "${review.previousAction}". Review: ${review.observation}`,
+          `تصمیم قبلی: «${review.previousAction}». بازبینی: ${review.observation}`,
+        ),
+      );
+    }
+    if (changes.length > 0) whatISee.push(...changeLines(changes, language));
     if (screenshot.ocr.lines.length > 0) {
       whatISee.push(
         pick(
@@ -213,7 +270,6 @@ function localSections(params: {
   }
   if (question) whatISee.push(`${pick(language, 'Your question', 'پرسش تو')}: "${question}"`);
 
-  const objectiveText = screenshot?.objectiveText || '';
   let objective: string;
   if (objectiveText) {
     objective = pick(
@@ -236,99 +292,56 @@ function localSections(params: {
     );
   }
 
-  const ocrMissing =
-    !screenshot ||
-    (screenshot.ocr.status !== 'native' && screenshot.ocr.status !== 'tesseract') ||
-    screenshot.ocr.lines.length === 0;
   const currentSituation = screenshot
     ? pick(
         language,
-        `The screenshot was read on this device: ${screenshot.orientation} frame, light ${Math.round(screenshot.brightness * 100)}%, contrast ${Math.round(screenshot.contrast * 100)}%. ${screenshot.detections.length > 0 ? `${screenshot.detections.length} element(s) are tied to OCR or pixel evidence.` : 'No element was tied to reliable OCR or pixel evidence.'}`,
-        `اسکرین‌شات روی همین دستگاه خوانده شد: قاب ${screenshot.orientation === 'landscape' ? 'افقی' : screenshot.orientation === 'portrait' ? 'عمودی' : 'مربع'}، نور ${Math.round(screenshot.brightness * 100)}٪، کنتراست ${Math.round(screenshot.contrast * 100)}٪. ${screenshot.detections.length > 0 ? `${screenshot.detections.length} عنصر به شواهد OCR یا پیکسل وصل است.` : 'هیچ عنصری به شواهد مطمئن OCR یا پیکسل وصل نشد.'}`,
+        `The screenshot was read on this device: ${screenshot.orientation} frame, light ${Math.round(screenshot.brightness * 100)}%, contrast ${Math.round(screenshot.contrast * 100)}%. ${screenshot.detections.length > 0 ? `${screenshot.detections.length} element(s) are tied to OCR or pixel evidence.` : 'No element was tied to reliable OCR or pixel evidence.'} Game state: ${state.summary}. ${plan.assessment}`,
+        `اسکرین‌شات روی همین دستگاه خوانده شد: قاب ${screenshot.orientation === 'landscape' ? 'افقی' : screenshot.orientation === 'portrait' ? 'عمودی' : 'مربع'}، نور ${Math.round(screenshot.brightness * 100)}٪، کنتراست ${Math.round(screenshot.contrast * 100)}٪. ${screenshot.detections.length > 0 ? `${screenshot.detections.length} عنصر به شواهد OCR یا پیکسل وصل است.` : 'هیچ عنصری به شواهد مطمئن OCR یا پیکسل وصل نشد.'} وضعیت بازی: ${state.summary}. ${plan.assessment}`,
       )
     : pick(
         language,
-        'The live coach did not answer and no screenshot was attached, so the guide is a general reference only.',
-        'مربی زنده جواب نداد و اسکرین‌شاتی هم پیوست نشد، پس راهنما فقط مرجع عمومی است.',
+        `The screenshot was not attached, so no HUD value was read. Game state: ${stateSummary(state)}. ${plan.assessment}`,
+        `اسکرین‌شات پیوست نشد، پس هیچ مقدار HUD خوانده نشد. وضعیت بازی: ${stateSummary(state)}. ${plan.assessment}`,
       );
 
-  const problem = !screenshot
-    ? pick(
-        language,
-        'The screenshot is missing, so the current problem cannot be proven from the image.',
-        'اسکرین‌شات نیست، پس مشکل فعلی از تصویر قابل اثبات نیست.',
-      )
-    : ocrMissing
-      ? pick(
-          language,
-          'Text could not be read reliably from the screenshot (OCR unavailable or empty), so the exact objective and counters are unproven.',
-          'متن اسکرین‌شات به‌طور مطمئن خوانده نشد (OCR در دسترس نبود یا چیزی نخواند)، پس هدف و شمارنده‌ها اثبات نشده‌اند.',
-        )
-      : !objectiveText
-        ? pick(
-            language,
-            'The screenshot was read, but no objective line was found. The steps are a reference for this genre, not a diagnosis of the exact state.',
-            'اسکرین‌شات خوانده شد ولی خط هدف پیدا نشد. مراحل، مرجع این ژانر هستند و تشخیص وضعیت دقیق نیستند.',
-          )
-        : game && gameMatch.needsConfirmation
-          ? pick(
-              language,
-              `The game match "${game.name}" is not confirmed. Confirm it before following game-specific steps.`,
-              `تطبیق بازی «${game.name}» تأیید نشده. قبل از دنبال کردن مراحل مخصوص بازی آن را تأیید کن.`,
-            )
-          : pick(
-              language,
-              'The image shows an objective line, but it does not prove hidden enemies, doors or the exact stage state. Follow each step only after checking the HUD on screen.',
-              'تصویر خط هدف را نشان می‌دهد ولی دشمن‌های پنهان، درها یا وضعیت دقیق مرحله را اثبات نمی‌کند. هر قدم را فقط بعد از چک کردن HUD روی صفحه برو.',
-            );
-
-  const guideSteps: string[] = [];
-  if (objectiveText) {
-    guideSteps.push(
-      pick(
-        language,
-        `First check the OCR objective line on screen: "${objectiveText}".`,
-        `اول خط هدف OCR را روی صفحه چک کن: «${objectiveText}».`,
-      ),
+  let problem: string;
+  if (plan.risks.length > 0) {
+    problem = plan.risks.join(' ');
+  } else if (!screenshot) {
+    problem = pick(
+      language,
+      'The screenshot is missing, so the current problem cannot be proven from the image.',
+      'اسکرین‌شات نیست، پس مشکل فعلی از تصویر قابل اثبات نیست.',
     );
-  }
-  if (screenshot && screenshot.detections.length > 0) {
-    guideSteps.push(
-      pick(
-        language,
-        `Look at the marked element(s) on the annotated screenshot (${screenshot.detections.slice(0, 3).map((entry) => entry.kind).join(', ')}).`,
-        `به عنصرهای علامت‌گذاری‌شده روی تصویر تحلیل‌شده نگاه کن (${screenshot.detections.slice(0, 3).map((entry) => entry.kind).join('، ')}).`,
-      ),
+  } else if (ocrMissing) {
+    problem = pick(
+      language,
+      'Text could not be read reliably from the screenshot (OCR unavailable or empty), so the exact objective and counters are unproven.',
+      'متن اسکرین‌شات به‌طور مطمئن خوانده نشد (OCR در دسترس نبود یا چیزی نخواند)، پس هدف و شمارنده‌ها اثبات نشده‌اند.',
     );
-  }
-  if (game) {
-    guideSteps.push(...game.family.referenceSteps[fa ? 'fa' : 'en']);
+  } else if (!objectiveText) {
+    problem = pick(
+      language,
+      'The screenshot was read, but no objective line was found. The steps are a reference for this genre, not a diagnosis of the exact state.',
+      'اسکرین‌شات خوانده شد ولی خط هدف پیدا نشد. مراحل، مرجع این ژانر هستند و تشخیص وضعیت دقیق نیستند.',
+    );
+  } else if (game && gameMatch.needsConfirmation) {
+    problem = pick(
+      language,
+      `The game match "${game.name}" is not confirmed. Confirm it before following game-specific steps.`,
+      `تطبیق بازی «${game.name}» تأیید نشده. قبل از دنبال کردن مراحل مخصوص بازی آن را تأیید کن.`,
+    );
   } else {
-    guideSteps.push(
-      pick(
-        language,
-        'Read the objective or prompt line shown on screen before moving.',
-        'قبل از حرکت، خط هدف یا راهنما را که روی صفحه است بخوان.',
-      ),
-      pick(
-        language,
-        'Check the counters and timer visible in the screenshot.',
-        'شمارنده‌ها و زمان‌سنج قابل مشاهده در اسکرین‌شات را چک کن.',
-      ),
-      pick(
-        language,
-        'Write the game name or upload a clearer HUD screenshot so the steps match the exact game.',
-        'نام بازی را بنویس یا اسکرین‌شات واضح‌تر از HUD بفرست تا مراحل با بازی دقیق مطابقت کند.',
-      ),
+    problem = pick(
+      language,
+      'No measured HUD risk was found, but hidden enemies, doors and the exact stage state are not proven by the image. Follow each step only after checking the HUD on screen.',
+      'هیچ خطر اندازه‌گیری‌شده‌ای در HUD پیدا نشد، ولی دشمن‌های پنهان، درها و وضعیت دقیق مرحله را تصویر اثبات نمی‌کند. هر قدم را فقط بعد از چک کردن HUD روی صفحه برو.',
     );
   }
-  const steps = uniqueStrings(guideSteps).slice(0, 8);
 
   const uncertainty = uniqueStrings([
-    !screenshot
-      ? pick(language, 'No screenshot was attached.', 'اسکرین‌شاتی پیوست نشد.')
-      : '',
-    ocrMissing
+    !screenshot ? pick(language, 'No screenshot was attached.', 'اسکرین‌شاتی پیوست نشد.') : '',
+    screenshot && ocrMissing
       ? pick(
           language,
           'OCR did not read the HUD text (or found none); the objective and counters may be missing.',
@@ -342,19 +355,6 @@ function localSections(params: {
           'نواحی پیکسلی فقط کاندید هستند؛ ممکن است جزئیات صحنه باشند نه HUD.',
         )
       : '',
-    !game
-      ? pick(
-          language,
-          'The game is not confirmed; game-specific advice is kept general.',
-          'بازی تأیید نشده؛ راهنمای مخصوص بازی عمومی نگه داشته شده.',
-        )
-      : gameMatch.needsConfirmation
-        ? pick(
-            language,
-            `The game match (${game.name}) needs confirmation.`,
-            `تطبیق بازی (${game.name}) نیاز به تأیید دارد.`,
-          )
-        : '',
     pick(
       language,
       'The exact stage, mission or chapter was not verified from a stage map.',
@@ -364,21 +364,17 @@ function localSections(params: {
       ? ''
       : pick(
           language,
-          'The live coach did not answer; the steps are saved reference steps for this genre.',
-          'مربی زنده جواب نداد؛ مراحل، مراحل مرجع ذخیره‌شدهٔ این ژانر هستند.',
+          'The live coach did not answer; the decision uses the measured HUD state and the saved tactical rules.',
+          'مربی زنده جواب نداد؛ تصمیم از وضعیت اندازه‌گیری‌شدهٔ HUD و قوانین تاکتیکی ذخیره‌شده استفاده می‌کند.',
         ),
+    ...plan.unknowns,
   ]);
   if (screenshot?.ocr.status === 'unavailable') uncertainty.push(screenshot.ocr.error || 'OCR unavailable.');
 
-  const alternative = game
-    ? game.family.alternative[fa ? 'fa' : 'en']
-    : pick(
-        language,
-        'If the first route does not work, stop, check the HUD again, and upload a new screenshot of the state after the change.',
-        'اگر مسیر اول کار نکرد، توقف کن، دوباره HUD را چک کن و اسکرین‌شات تازه‌ای از وضعیت بعد از تغییر بفرست.',
-      );
-
+  const risks = plan.risks;
+  const steps = plan.steps;
   const recommendedAction =
+    plan.bestAction ||
     steps[0] ||
     pick(
       language,
@@ -386,8 +382,25 @@ function localSections(params: {
       'خط هدف HUD را روی صفحه چک کن، اگر خوانا نیست اسکرین‌شات واضح‌تری بفرست.',
     );
 
+  const alternative = uniqueStrings([
+    review
+      ? pick(
+          language,
+          `Previous decision: "${review.previousAction}". Review: ${review.observation}`,
+          `تصمیم قبلی: «${review.previousAction}». بازبینی: ${review.observation}`,
+        )
+      : '',
+    game
+      ? game.family.alternative[fa ? 'fa' : 'en']
+      : pick(
+          language,
+          'If the first route does not work, stop, check the HUD again, and upload a new screenshot of the state after the change.',
+          'اگر مسیر اول کار نکرد، توقف کن، دوباره HUD را چک کن و اسکرین‌شات تازه‌ای از وضعیت بعد از تغییر بفرست.',
+        ),
+  ]).join(' ');
+
   const confidence: CoachAnswer['confidence'] =
-    screenshot && game && !gameMatch.needsConfirmation && !ocrMissing ? 'medium' : screenshot && game ? 'low' : 'low';
+    plan.confidence === 'high' ? 'medium' : plan.confidence;
 
   return {
     source: 'local',
@@ -397,13 +410,15 @@ function localSections(params: {
     problem,
     recommendedAction,
     steps,
-    warnings: uncertainty.length
-      ? uncertainty
-      : [pick(language, 'Check the HUD before acting.', 'قبل از اقدام HUD را چک کن.')],
+    warnings: uniqueStrings([...risks, ...uncertainty]),
     alternative,
-    evidence: evidenceOf(screenshot),
+    evidence: uniqueStrings([...stateEvidenceLines(state, language), ...evidenceOf(screenshot)]),
     confidence,
     uncertainties: uncertainty,
+    state,
+    changes,
+    review: review || undefined,
+    decision: plan.decision,
   };
 }
 
@@ -414,19 +429,42 @@ export function fromLivePayload(
     language: string;
     gameMatch: GameMatch;
     screenshot: ScreenshotRead | null;
+    history?: CoachTurn[];
   },
 ): Omit<CoachAnswer, 'language' | 'gameName' | 'gameId' | 'templateKey' | 'sources' | 'videoGuides' | 'followUps' | 'markdown' | 'rawStructured'> {
   const local = localSections({ ...params, liveAnswered: true });
   const live = payload.structured;
   const tied = liveAnswerReferencesEvidence(payload, params.screenshot);
-  const steps = tied ? listOr(live.steps, local.steps) : local.steps;
+  const liveSummary = cleanText(live.summary);
+  const currentSituation =
+    tied && liveSummary
+      ? `${local.currentSituation} ${pick(
+          params.language,
+          `Live coach reference (supplementary, read from the web): ${liveSummary}`,
+          `مرجع مربی زنده (تکمیلی، از وب): ${liveSummary}`,
+        )}`
+      : local.currentSituation;
+  const liveSteps = tied
+    ? live.steps
+        .map((step) => cleanText(step))
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((step) =>
+          pick(
+            params.language,
+            `Live coach reference: ${step}`,
+            `مرجع مربی زنده: ${step}`,
+          ),
+        )
+    : [];
+  const steps = uniqueStrings([...local.steps, ...liveSteps]).slice(0, 8);
   const warnings = uniqueStrings([
-    ...local.uncertainties,
+    ...local.warnings,
     params.screenshot && !tied
       ? pick(
           params.language,
-          'The live coach answered, but it did not cite the visible HUD or objective; the steps follow the screenshot reading.',
-          'مربی زنده جواب داد ولی به HUD یا هدف قابل‌مشاهده اشاره نکرد؛ مراحل از خوانش اسکرین‌شات می‌آیند.',
+          'The live coach answered, but it did not cite the visible HUD or objective; the decision follows the measured HUD state and the steps from the screenshot reading.',
+          'مربی زنده جواب داد ولی به HUD یا هدف قابل‌مشاهده اشاره نکرد؛ تصمیم از وضعیت اندازه‌گیری‌شدهٔ HUD و مراحل از خوانش اسکرین‌شات می‌آید.',
         )
       : '',
     ...live.pro_tips.slice(0, 2),
@@ -435,41 +473,33 @@ export function fromLivePayload(
     ? `${pick(
         params.language,
         tied
-          ? 'Settings / loadout from the live coach'
+          ? 'Settings / loadout from the live coach (supplementary)'
           : 'General settings / loadout from the live coach (not tied to the visible HUD)',
         tied
-          ? 'تنظیمات / لوداوت از مربی زنده'
+          ? 'تنظیمات / لوداوت از مربی زنده (تکمیلی)'
           : 'تنظیمات / لوداوت عمومی از مربی زنده (وابسته به HUD قابل‌مشاهده نیست)',
-      )}: ${live.loadout_or_settings.join(' · ')}`
+      )}: ${live.loadout_or_settings.join(' · ')}${local.alternative ? ` ${local.alternative}` : ''}`
     : local.alternative;
-  const hasEvidence = Boolean(
-    params.screenshot &&
-      (params.screenshot.ocr.lines.length > 0 || params.screenshot.detections.length > 0),
-  );
-  const confidence: CoachAnswer['confidence'] =
-    !params.screenshot
-      ? 'low'
-      : tied && hasEvidence && params.gameMatch.game?.catalogue
-        ? 'high'
-        : hasEvidence
-          ? 'medium'
-          : 'low';
   return {
     source: 'live',
     whatISee: local.whatISee,
-    currentSituation: tied && cleanText(live.summary) ? cleanText(live.summary) : local.currentSituation,
+    currentSituation,
     objective: local.objective,
     problem: local.problem,
-    recommendedAction: steps[0] || local.recommendedAction,
+    recommendedAction: local.recommendedAction,
     steps,
     warnings,
     alternative,
     evidence: uniqueStrings([
       ...local.evidence,
-      `Live coach: ${payload.endpoint}${tied ? '' : ' (general answer)'}`,
+      `Live coach: ${payload.endpoint}${tied ? ' (cited the visible HUD; supplementary)' : ' (general answer, not tied to the HUD)'}`,
     ]),
-    confidence,
+    confidence: local.confidence,
     uncertainties: local.uncertainties,
+    state: local.state,
+    changes: local.changes,
+    review: local.review,
+    decision: local.decision,
   };
 }
 
@@ -550,9 +580,9 @@ export async function buildCoachAnswer(params: {
     live = null;
   }
 
-  const localFallback = localSections({ question, language, gameMatch, screenshot });
+  const localFallback = localSections({ question, language, gameMatch, screenshot, history });
   const answerCore = live
-    ? fromLivePayload(live, { question, language, gameMatch, screenshot })
+    ? fromLivePayload(live, { question, language, gameMatch, screenshot, history })
     : localFallback;
   const sources = sourcesFrom(live?.structured.sources || [], gameMatch.game);
   const videoGuides: VideoGuide[] = live
