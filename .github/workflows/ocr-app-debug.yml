@@ -1,0 +1,57 @@
+name: OCR app stack probe
+
+# Build the app without minifying so the exact page error from OCR names the
+# function and file it called. Temporary diagnostic for the branch.
+
+on:
+  push:
+    branches:
+      - 'feat/game-intelligence-coach'
+    paths:
+      - 'scripts/ocr-app-debug.cjs'
+      - '.github/workflows/ocr-app-debug.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install app and Playwright
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+      - name: Build without minifying
+        run: npx vite build --minify false
+      - name: Serve the built app
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > preview.log 2>&1 &
+          node -e '
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            (async () => {
+              for (let attempt = 0; attempt < 25; attempt += 1) {
+                try {
+                  const answer = await fetch("http://127.0.0.1:4173/");
+                  const text = await answer.text();
+                  if (answer.ok && text.includes("AIGAMERIA")) {
+                    console.log("the local preview answers");
+                    return;
+                  }
+                } catch {}
+                await sleep(1000);
+              }
+            })();
+          '
+      - name: Read the app page errors
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: timeout 90 node scripts/ocr-app-debug.cjs
