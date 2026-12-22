@@ -90,7 +90,7 @@ jobs:
       - name: The Game Coach acceptance suite
         env:
           COACH_URL: http://127.0.0.1:4173
-        run: mkdir -p coach-report && timeout 75 node scripts/diagnose-coach.cjs
+        run: mkdir -p coach-report && timeout 900 npx playwright test -c playwright.intelligence.config.js
 
       - name: Keep the evidence
         if: always()

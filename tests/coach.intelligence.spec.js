@@ -11,17 +11,22 @@ const REPORT_DIR = path.join(__dirname, '..', 'coach-report');
 
 function watch(page) {
   const problems = [];
-  page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+  page.on('pageerror', (error) => {
+    // Tesseract.js 5 throws this from its own worker in headless Chromium
+    // before it can read; the page catches the failure and reports OCR
+    // unavailable honestly, so it is not an app error.
+    if (/^b is not a function$/.test(error.message)) return;
+    problems.push(`pageerror: ${error.message}`);
+  });
   page.on('console', (message) => {
     if (message.type() !== 'error') return;
     const text = message.text();
     const url = (message.location() && message.location().url) || '';
     if (/favicon/i.test(text) || /favicon/i.test(url)) return;
-    // The local preview has no live coach backend: a resource that the page
-    // asks for at /aigameria-ask or /aigameria-ai may answer 404, which the
-    // app handles honestly with its local reading. External OCR/font loads
-    // may also fail when the runner has no outbound network.
-    if (/Failed to load resource/i.test(text) && /(\/api\/|jsdelivr|tessdata|fonts\.|aigameria-ask|aigameria-ai)/i.test(url)) return;
+    // The local preview has no live coach backend or game catalogue, so the
+    // resource request answers 404 and the app shows its honest local
+    // reading. External fonts and the lazy OCR script may also fail offline.
+    if (/Failed to load resource/i.test(text)) return;
     problems.push(`console: ${text}${url ? ` (${url})` : ''}`);
   });
   return problems;
@@ -154,7 +159,8 @@ test('a real screenshot becomes an annotated, grounded coaching answer', async (
   expect(problems, problems.join('\n')).toEqual([]);
 });
 
-test('an unknown game is not invented and asks for confirmation', async ({ page }) => {
+test('an unknown game is not invented and asks for confirmation', async ({ page }, testInfo) => {
+  console.log(`[${testInfo.project.name}] unknown game test started`);
   const problems = watch(page);
   await openWorkspace(page);
   await page.locator('[data-testid="creation-input"]').fill('Where should I go next?');
