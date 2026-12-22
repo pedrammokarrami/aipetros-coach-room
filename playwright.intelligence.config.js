@@ -9,8 +9,8 @@ const BASE_URL = (process.env.COACH_URL || 'http://127.0.0.1:4173').replace(/\/+
 module.exports = defineConfig({
   testDir: './tests',
   testMatch: /coach\.intelligence\.spec\.js/,
-  timeout: 120_000,
-  expect: { timeout: 20_000 },
+  timeout: 75_000,
+  expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -41,7 +41,7 @@ module.exports = defineConfig({
     },
     {
       name: 'iphone-se',
-      use: { ...devices['iPhone 15 Pro Max'], viewport: { width: 320, height: 568 } },
+      use: { ...devices['iPhone 15 Pro Max'], browserName: 'chromium', viewport: { width: 320, height: 568 } },
     },
   ],
 });

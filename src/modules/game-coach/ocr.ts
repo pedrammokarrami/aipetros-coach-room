@@ -263,7 +263,12 @@ export async function runOcr(
     return { status: 'unavailable', engine: 'none', lines: [], error: 'The image has no pixels.' };
   }
   try {
-    const nativeLines = await nativeOcr(canvas, width, height);
+    const nativeLines = await Promise.race([
+      nativeOcr(canvas, width, height),
+      new Promise<OcrLine[]>((resolve) => {
+        window.setTimeout(() => resolve([]), 2_500);
+      }),
+    ]);
     if (nativeLines.length > 0) {
       return { status: 'native', engine: 'browser TextDetector', lines: nativeLines };
     }

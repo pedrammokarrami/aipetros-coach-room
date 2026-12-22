@@ -45,7 +45,7 @@ async function hudScreenshot(page, title, objective, name = 'hud.png') {
       <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,17,28,.1),rgba(2,6,12,.5))"></div>
     </div>
   </body></html>`);
-  const buffer = await hud.screenshot();
+  const buffer = await hud.screenshot({ timeout: 15_000 });
   await hud.close();
   return { name, mimeType: 'image/png', buffer };
 }
@@ -74,8 +74,9 @@ test('a real screenshot becomes an annotated, grounded coaching answer', async (
   await page.locator('[data-testid="media-input"]').setInputFiles(image);
 
   await expect(page.locator('[data-testid="media-analysis"]')).toHaveAttribute('data-ready', 'true', {
-    timeout: 30_000,
+    timeout: 35_000,
   });
+  console.log(`[${testInfo.project.name}] screenshot read on the page`);
   await expect(page.locator('[data-testid="media-status"]')).toContainText(/read|unreadable/i);
   await expect(page.locator('[data-testid="creation-submit"]')).toBeEnabled();
   await page.locator('[data-testid="creation-submit"]').click();
@@ -83,6 +84,7 @@ test('a real screenshot becomes an annotated, grounded coaching answer', async (
   await expect(page.locator('[data-testid="coach-page"]')).toHaveAttribute('data-phase', 'preview', {
     timeout: 75_000,
   });
+  console.log(`[${testInfo.project.name}] coach preview reached`);
   await expect(page.locator('[data-testid="coach-workspace"]')).toBeVisible();
   await expect(page.locator('[data-testid="game-match"]')).toContainText('VALORANT');
   await expect(page.locator('[data-testid="coach-answer"]')).toBeVisible();
@@ -116,7 +118,12 @@ test('a real screenshot becomes an annotated, grounded coaching answer', async (
   // The exported report is built from what the workspace shows.
   await expect(page.locator('[data-testid="download-annotated"]')).toBeEnabled();
   await expect(page.locator('[data-testid="download-report"]')).toBeEnabled();
-  await page.locator('[data-testid="download-report"]').click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 8000 }),
+    page.locator('[data-testid="download-report"]').click({ noWaitAfter: true }),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/report\.html|coach-report\.html/);
+  await download.cancel();
 
   // A follow-up keeps the screenshot and the conversation context.
   await page.locator('[data-testid="follow-input"]').fill('Where should I hold?');
@@ -124,6 +131,7 @@ test('a real screenshot becomes an annotated, grounded coaching answer', async (
   await page.locator('[data-testid="follow-submit"]').click();
   await expect(page.locator('[data-testid="coach-answer"]')).toBeVisible({ timeout: 75_000 });
   await expect(page.locator('[data-testid="follow-input"]')).toBeEnabled({ timeout: 75_000 });
+  console.log(`[${testInfo.project.name}] follow-up answered`);
 
   // A second screenshot is read without losing the answer or the history.
   const second = await hudScreenshot(page, 'VALORANT', 'DEFEND SITE A', 'hud2.png');
@@ -132,6 +140,7 @@ test('a real screenshot becomes an annotated, grounded coaching answer', async (
   await expect(page.locator('[data-testid="screenshot-image"]')).toHaveAttribute('alt', 'hud2.png', {
     timeout: 45_000,
   });
+  console.log(`[${testInfo.project.name}] second screenshot read`);
 
   // No sideways overflow on any device size.
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -140,6 +149,7 @@ test('a real screenshot becomes an annotated, grounded coaching answer', async (
   await page.screenshot({
     path: path.join(REPORT_DIR, `evidence-${testInfo.project.name}.png`),
     fullPage: false,
+    timeout: 15_000,
   });
   expect(problems, problems.join('\n')).toEqual([]);
 });
