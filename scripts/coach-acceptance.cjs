@@ -580,6 +580,21 @@ async function runStateChange(browser, notes) {
   );
   await waitFor(
     page,
+    () => document.querySelector('[data-testid="screenshot-image"]')?.getAttribute('alt') === 'state-b.png',
+    null,
+    45000,
+    'the changed HUD should replace the image being viewed',
+  );
+  await step(
+    'ask after the changed HUD',
+    async () => {
+      await page.locator('[data-testid="follow-input"]').fill('What should I do now?', { timeout: 5000 });
+      await page.locator('[data-testid="follow-submit"]').click({ timeout: 5000 });
+    },
+    8000,
+  );
+  await waitFor(
+    page,
     () => {
       const element = document.querySelector('[data-testid="coach-answer"]');
       const fields = element?.getAttribute('data-state-fields') || '';
