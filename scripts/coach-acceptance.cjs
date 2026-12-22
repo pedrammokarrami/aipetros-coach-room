@@ -227,8 +227,14 @@ async function runProfile(browser, profile, notes) {
     height: element.naturalHeight,
     complete: element.complete,
   }));
-  assert.equal(imageInfo.width, 1280, 'the original screenshot should keep its width');
-  assert.equal(imageInfo.height, 720, 'the original screenshot should keep its height');
+  // High-DPR devices capture the same 1280×720 HUD at their own pixel scale
+  // (3840×2160 at 3×); the original image is never downscaled.
+  assert.ok(imageInfo.width >= 1280, 'the original screenshot keeps at least its CSS width');
+  assert.ok(imageInfo.height >= 720, 'the original screenshot keeps at least its CSS height');
+  assert.ok(
+    Math.abs(imageInfo.width / imageInfo.height - 16 / 9) < 0.02,
+    'the original screenshot keeps its 16:9 frame',
+  );
   assert.equal(imageInfo.complete, true, 'the original screenshot should be drawn');
   checks.screenshotSize = `${imageInfo.width}×${imageInfo.height}`;
 
