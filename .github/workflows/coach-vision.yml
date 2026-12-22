@@ -169,6 +169,73 @@ jobs:
         if: always()
         run: |
           echo "benchmark=${{ steps.benchmark.outcome }} acceptance=${{ steps.acceptance.outcome }} mission05-acceptance=${{ steps.mission05_acceptance.outcome }} mission05-benchmark=${{ steps.mission05_benchmark.outcome }}"
+          node -e '
+            const fs = require("node:fs");
+            const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+            const bench = read("vision-report/benchmark/vision-benchmark-report.json");
+            if (bench && bench.overall) {
+              const o = bench.overall;
+              console.log("BENCHMARK overall " + JSON.stringify({
+                frames: o.frames,
+                gtSubjects: o.gtSubjects,
+                matchedSubjects: o.matchedSubjects,
+                detections: o.detections,
+                truePositives: o.truePositives,
+                falsePositives: o.falsePositives,
+                falseNegatives: o.falseNegatives,
+                precision: o.precision,
+                falsePositiveRate: o.falsePositiveRate,
+                regionPrecision: o.regionPrecision,
+                regionFalseRate: o.regionFalseRate,
+                recall: o.recall,
+                trackingConsistency: o.trackingConsistency,
+                changeAccuracy: o.changeAccuracy,
+                sceneChangeAccuracy: o.sceneChangeAccuracy,
+                tacticalDecisionAccuracy: o.tacticalDecisionAccuracy,
+                unknownHandlingAccuracy: o.unknownHandlingAccuracy,
+                ocrOnlyFields: o.ocrOnlyFields,
+                visionFields: o.visionFields,
+                ocrOnlyRules: o.ocrOnlyRules,
+                visionRules: o.visionRules,
+                framesActionChanged: o.framesActionChanged,
+                latencyAvgMs: bench.latency.avg,
+                latencyMinMs: bench.latency.min,
+                latencyMaxMs: bench.latency.max,
+                loadMs: bench.latency.loadMs,
+                memoryMbAvg: bench.latency.memoryMbAvg,
+                model: bench.model,
+                modelLicense: bench.modelLicense
+              }));
+              console.log("BENCHMARK genres " + JSON.stringify(Object.fromEntries(Object.entries(bench.genres).map(([name, row]) => [name, {
+                frames: row.frames,
+                subjects: row.gtSubjects,
+                matched: row.matchedSubjects,
+                detections: row.detections,
+                tp: row.truePositives,
+                fp: row.falsePositives,
+                fn: row.falseNegatives,
+                precision: row.precision,
+                regionPrecision: row.regionPrecision,
+                recall: row.recall,
+                tracking: row.trackingConsistency,
+                changes: row.changeAccuracy,
+                sceneChange: row.sceneChangeAccuracy,
+                tactical: row.tacticalDecisionAccuracy,
+                unknown: row.unknownHandlingAccuracy,
+                framesActionChanged: row.framesActionChanged
+              }]))));
+              console.log("BENCHMARK checks " + JSON.stringify(bench.checks));
+            }
+            const acc = read("vision-report/acceptance/acceptance-report.json");
+            if (acc) {
+              console.log("ACCEPTANCE pass=" + acc.pass + " failures=" + (acc.failures || []).length);
+              for (const [name, entry] of Object.entries(acc.profiles || {})) {
+                console.log("ACCEPTANCE profile " + name + " " + Object.entries(entry.scenarios || {}).map(([scenario, result]) => scenario + "=" + (result.pass ? "PASS" : "FAIL")).join(","));
+              }
+            }
+            const probe = read("vision-report/probe-report.json");
+            if (probe) console.log("PROBE loadMs=" + probe.loadMs + " memoryMb=" + probe.memoryMb + " error=" + probe.error);
+          '
           test "${{ steps.benchmark.outcome }}" = "success"
           test "${{ steps.acceptance.outcome }}" = "success"
           test "${{ steps.mission05_acceptance.outcome }}" = "success"
