@@ -476,7 +476,7 @@ export function CoachAcademy() {
               videos: result.videoGuides,
             }),
             generateAcademyPlan({
-              request: prompt,
+              request: [prompt, currentMatch.game?.name].filter(Boolean).join(' '),
               language: lang,
               t: translator,
               gameName: currentMatch.game?.name || '',
@@ -489,7 +489,11 @@ export function CoachAcademy() {
               })),
               skipNetwork: true,
             }).catch(() => null),
-            createCreation({ request: prompt, language: lang, t: translator }).catch(() => null),
+            createCreation({
+              request: [prompt, currentMatch.game?.name].filter(Boolean).join(' '),
+              language: lang,
+              t: translator,
+            }).catch(() => null),
           ]);
           if (runId.current !== run) return;
           setLearning(learningPlan);

@@ -318,8 +318,8 @@ export function AnnotatedScreenshot({
           <span dir="auto">{t('screenshot.facts')}</span>
         </summary>
         <ul className="mt-2 flex flex-col gap-1">
-          {read.facts.map((fact) => (
-            <li key={fact} dir="auto" className="text-[11px] leading-relaxed text-slate-300">
+          {read.facts.map((fact, index) => (
+            <li key={`${index}-${fact}`} dir="auto" className="text-[11px] leading-relaxed text-slate-300">
               · {fact}
             </li>
           ))}

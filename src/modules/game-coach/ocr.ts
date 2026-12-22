@@ -280,12 +280,20 @@ export async function runOcr(
         error: 'Neither the browser TextDetector nor Tesseract could be loaded.',
       };
     }
-    const lines = await tesseractOcr(canvas, width, height, language);
+    const lines = await Promise.race([
+      tesseractOcr(canvas, width, height, language),
+      new Promise<OcrLine[]>((resolve) => {
+        window.setTimeout(() => resolve([]), 16_000);
+      }),
+    ]);
     return {
       status: lines.length > 0 ? 'tesseract' : 'unavailable',
       engine: 'Tesseract.js',
       lines,
-      error: lines.length > 0 ? undefined : 'OCR ran but read no text from this image.',
+      error:
+        lines.length > 0
+          ? undefined
+          : 'OCR did not finish in time or read no text from this image.',
     };
   } catch (error) {
     return {
