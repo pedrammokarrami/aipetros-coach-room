@@ -20,8 +20,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: coach-intelligence-${{ github.ref }}
-  cancel-in-progress: true
+  group: coach-intelligence-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   accept:
