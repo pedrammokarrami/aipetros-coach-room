@@ -356,10 +356,12 @@ export function renderImagePoster(plan: CreationPlan, _design: DesignSystem): Sc
   const text = subject.toLowerCase();
   let art: string;
   if (/football|soccer|fifa|tactics|formation|فوتبال|تاکتیک|آرایش/.test(text)) {
-    const dots: Array<[number, number, string]> = [
-      [200, 560, '1'], [80, 470, '2'], [160, 470, '3'], [240, 470, '4'], [320, 470, '5'],
-      [100, 360, '6'], [200, 360, '7'], [300, 360, '8'], [70, 250, '9'], [200, 230, '10'], [330, 250, '11'],
-    ]
+    const dots = (
+      [
+        [200, 560, '1'], [80, 470, '2'], [160, 470, '3'], [240, 470, '4'], [320, 470, '5'],
+        [100, 360, '6'], [200, 360, '7'], [300, 360, '8'], [70, 250, '9'], [200, 230, '10'], [330, 250, '11'],
+      ] as Array<[number, number, string]>
+    )
       .map(
         ([x, y, n]) =>
           `<g><circle cx="${x}" cy="${y}" r="17" fill="${n === '10' ? 'var(--c2)' : 'var(--c1)'}" stroke="#0a0a0a" stroke-width="3"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="800" fill="#080808">${n}</text></g>`,

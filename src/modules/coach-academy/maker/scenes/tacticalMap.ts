@@ -142,7 +142,7 @@ export function renderTacticalMap(plan: CreationPlan, _design: DesignSystem): Sc
 
   let planResult: any = null;
   try {
-    planResult = (buildDailyPlan as (args: Record<string, unknown>) => unknown)({
+    planResult = (buildDailyPlan as unknown as (args: Record<string, unknown>) => unknown)({
       ratings: { clicking: 4, tracking: 2, movement: 3 },
       minutes: 30,
       knowledge,
@@ -152,7 +152,7 @@ export function renderTacticalMap(plan: CreationPlan, _design: DesignSystem): Sc
   }
   let sensitivity: any = null;
   try {
-    sensitivity = (recommendSensitivity as (args: Record<string, unknown>) => unknown)({
+    sensitivity = (recommendSensitivity as unknown as (args: Record<string, unknown>) => unknown)({
       roleId: 'rifler',
       dpi: 800,
       knowledge,
@@ -162,7 +162,9 @@ export function renderTacticalMap(plan: CreationPlan, _design: DesignSystem): Sc
   }
   let crosshair: any = null;
   try {
-    crosshair = (crosshairConfig as (styleId: string, args: Record<string, unknown>) => unknown)('static', {
+    crosshair = (
+      crosshairConfig as unknown as (styleId: string, args: Record<string, unknown>) => unknown
+    )('static', {
       knowledge,
     });
   } catch {
