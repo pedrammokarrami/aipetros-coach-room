@@ -72,7 +72,7 @@ export function buildCoachPrompt(params: {
     }`,
   ].join('\n');
   const tail =
-    '\nRules: Use only the OCR/detected evidence and known game knowledge. Never invent an enemy position, door, mission name or stage layout the evidence does not show. Give concrete steps that refer to the visible HUD text or region. If the screenshot is insufficient, say exactly what is missing and ask one specific question. Include real sources when available.';
+    '\nRules: Use only the OCR/detected evidence and known game knowledge. Never invent an enemy position, door, mission name or stage layout the evidence does not show. Do not replace the visible objective with generic sensitivity or settings advice unless the HUD shows it. Give concrete steps that refer to the visible HUD text or region. If the screenshot is insufficient, say exactly what is missing and ask one specific question. Include real sources when available.';
   const room = PROMPT_LIMIT - head.length - tail.length;
   if (room <= 60) return clip(`${head}${tail}`, PROMPT_LIMIT);
   return `${head}${tail}`;

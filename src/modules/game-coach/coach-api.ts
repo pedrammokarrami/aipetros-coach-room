@@ -129,9 +129,21 @@ async function askOne(
   }
 }
 
+function endpointsFor(baseUrl?: string): string[] {
+  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (base) {
+    return [`${base}/aigameria-ask/api/v1/ask`, `${base}/aigameria-ai/api/v1/ask`];
+  }
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
+  const custom = String(env.VITE_COACH_ASK_URL || '').trim();
+  return custom ? [custom, ...ENDPOINTS] : [...ENDPOINTS];
+}
+
 /**
  * Races the two live coach endpoints. A first valid answer wins at once;
  * `null` means every endpoint failed, never that an answer was made up.
+ * `baseUrl` is only for a test on another origin; the page itself uses
+ * its own origin. `retries` repeats a failing endpoint before it gives up.
  */
 export async function askLiveCoach(params: {
   question: string;
@@ -139,11 +151,12 @@ export async function askLiveCoach(params: {
   topic?: string;
   language: string;
   timeoutMs?: number;
+  retries?: number;
+  baseUrl?: string;
+  onAttempt?: (endpoint: string, attempt: number) => void;
   signal?: AbortSignal;
 }): Promise<LiveCoachPayload | null> {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
-  const custom = String(env.VITE_COACH_ASK_URL || '').trim();
-  const endpoints = custom ? [custom, ...ENDPOINTS] : [...ENDPOINTS];
+  const endpoints = endpointsFor(params.baseUrl);
   const body: Record<string, unknown> = {
     question: params.question,
     game: params.game || undefined,
@@ -153,6 +166,7 @@ export async function askLiveCoach(params: {
     use_cache: true,
   };
   const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const retries = Math.max(0, Math.min(3, Math.floor(params.retries ?? 0)));
   throwIfAborted(params.signal);
   return new Promise<LiveCoachPayload | null>((resolve) => {
     let settled = false;
@@ -164,10 +178,23 @@ export async function askLiveCoach(params: {
       for (const stop of controllers) stop();
       resolve(payload);
     };
+    const runEndpoint = async (endpoint: string): Promise<LiveCoachPayload> => {
+      let lastError: unknown = new Error('the endpoint did not answer');
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        if (settled) throw lastError;
+        params.onAttempt?.(endpoint, attempt);
+        try {
+          return await askOne(endpoint, body, timeoutMs, params.signal);
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      throw lastError;
+    };
     for (const endpoint of endpoints) {
       const controller = new AbortController();
       controllers.push(() => controller.abort());
-      askOne(endpoint, body, timeoutMs, params.signal)
+      runEndpoint(endpoint)
         .then((payload) => {
           if (!settled) finish(payload);
         })

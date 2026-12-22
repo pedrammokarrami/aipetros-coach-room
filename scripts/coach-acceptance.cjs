@@ -64,10 +64,6 @@ async function waitVisible(page, testId, timeout = 6000) {
 function watchProblems(page, notes) {
   const problems = [];
   page.on('pageerror', (error) => {
-    if (/^b is not a function$/.test(error.message)) {
-      notes.tesseractPageErrors += 1;
-      return;
-    }
     problems.push(`pageerror: ${error.message}`);
   });
   page.on('console', (message) => {
@@ -181,6 +177,30 @@ async function runProfile(browser, profile, notes) {
     .locator('[data-testid="media-analysis"]')
     .getAttribute('data-readable');
   assert.equal(checks.screenshotReadable, 'true', 'the HUD screenshot should be readable');
+  checks.ocrStatus = await page
+    .locator('[data-testid="media-analysis"]')
+    .getAttribute('data-ocr-status');
+  checks.ocrEngine = await page
+    .locator('[data-testid="media-analysis"]')
+    .getAttribute('data-ocr-engine');
+  checks.ocrLines = Number(
+    (await page.locator('[data-testid="media-analysis"]').getAttribute('data-ocr-lines')) || '0',
+  );
+  checks.detections = Number(
+    (await page.locator('[data-testid="media-analysis"]').getAttribute('data-detections')) || '0',
+  );
+  assert.ok(
+    checks.ocrStatus === 'tesseract' || checks.ocrStatus === 'native',
+    `OCR should read the HUD (status ${checks.ocrStatus})`,
+  );
+  assert.ok(checks.ocrLines >= 2, `OCR should read the HUD lines (read ${checks.ocrLines})`);
+  assert.ok(checks.detections >= 2, `HUD interpretation should tie detections (${checks.detections})`);
+  const hudReading = await page
+    .locator('[data-testid="screenshot-surface"]')
+    .evaluate((element) => element.textContent || '');
+  assert.ok(/SPIKE PLANTED/.test(hudReading), 'OCR should read the objective text');
+  assert.ok(/HEALTH 100/.test(hudReading), 'OCR should read health');
+  assert.ok(/AMMO 30\s*\/\s*90/.test(hudReading), 'OCR should read ammunition');
   await step('submit the question', () => page.locator('[data-testid="creation-submit"]').click({ timeout: 5000 }), 6000);
   await waitFor(
     page,
@@ -219,6 +239,21 @@ async function runProfile(browser, profile, notes) {
     );
   }
   assert.ok(/OCR/.test(answerText), 'the answer should say what OCR could or could not read');
+  assert.ok(
+    upperAnswer.includes('SPIKE PLANTED') || upperAnswer.includes('HEALTH') || upperAnswer.includes('AMMO'),
+    'the answer should cite the visible HUD evidence',
+  );
+  checks.answerCitesEvidence = true;
+  checks.answerConfidence = await answer.getAttribute('data-confidence');
+  assert.ok(
+    !checks.answerConfidence || checks.answerConfidence !== 'high',
+    'without a verified stage the confidence is not high',
+  );
+  assert.ok(
+    /stage, mission or chapter was not verified/i.test(answerText),
+    'the answer should say the stage was not verified',
+  );
+  checks.uncertaintyStated = true;
 
   await waitVisible(page, 'screenshot-surface', 6000);
   const imageInfo = await page.locator('[data-testid="screenshot-image"]').evaluate((element) => ({
@@ -406,9 +441,74 @@ async function runUnknownGame(browser, notes) {
   return { gameNotGuessed: true, missingScreenshotStated: true };
 }
 
+async function runOcrFallback(browser, notes) {
+  log('OCR FALLBACK');
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await context.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+  const page = await context.newPage();
+  const problems = watchProblems(page, notes);
+  const image = await hudScreenshot(context, 'VALORANT', 'SPIKE PLANTED', 'fallback-hud.png');
+  await openWorkspace(page);
+  await page.waitForFunction(
+    () => !!document.querySelector('[data-testid="game-select"] option[value="valorant"]'),
+    null,
+    { timeout: 8000 },
+  );
+  await page.locator('[data-testid="game-select"]').selectOption('valorant', { timeout: 5000 });
+  await page.locator('[data-testid="creation-input"]').fill('What should I do next?', { timeout: 5000 });
+  await page.locator('[data-testid="media-input"]').setInputFiles(image, { timeout: 5000 });
+  await waitFor(
+    page,
+    () => document.querySelector('[data-testid="media-analysis"]')?.getAttribute('data-ready') === 'true',
+    null,
+    35000,
+    'the unreadable screenshot is still bounded to a ready reading',
+  );
+  assert.equal(
+    await page.locator('[data-testid="media-analysis"]').getAttribute('data-ocr-status'),
+    'unavailable',
+    'blocked OCR should say unavailable',
+  );
+  assert.equal(
+    Number(await page.locator('[data-testid="media-analysis"]').getAttribute('data-ocr-lines')),
+    0,
+    'blocked OCR should read no lines',
+  );
+  const readingText = await page
+    .locator('[data-testid="screenshot-surface"]')
+    .evaluate((element) => element.textContent || '');
+  assert.ok(/OCR was not available|OCR unavailable/i.test(readingText), 'the reading states OCR was unavailable');
+  await step('submit with OCR unavailable', () => page.locator('[data-testid="creation-submit"]').click({ timeout: 5000 }), 6000);
+  await waitFor(
+    page,
+    () => document.querySelector('[data-testid="coach-page"]')?.getAttribute('data-phase') === 'preview',
+    null,
+    75000,
+    'the fallback answer should open in preview',
+  );
+  const answerText = await page.locator('[data-testid="coach-answer"]').innerText({ timeout: 5000 });
+  assert.ok(/OCR/.test(answerText), 'the fallback answer names OCR');
+  assert.ok(/not read/i.test(answerText), 'the fallback answer says OCR did not read the image');
+  assert.equal(
+    await page.locator('[data-testid="coach-answer"]').getAttribute('data-source'),
+    'local',
+    'a missing OCR falls back to the local reading',
+  );
+  assert.ok(/The objective was not read from the image/i.test(answerText), 'no objective is invented without OCR');
+  assert.ok(
+    /OCR did not read the HUD text/i.test(answerText),
+    'the warning says OCR did not read the HUD text',
+  );
+  assert.deepEqual(problems, [], `no app console or page errors: ${problems.join(' | ')}`);
+  await page.screenshot({ path: path.join(REPORT_DIR, 'evidence-ocr-fallback.png'), timeout: 15000 }).catch(() => undefined);
+  await context.close();
+  log('OCR FALLBACK PASSED');
+  return { ocrUnavailable: true, localFallback: true, noFabricatedOcr: true };
+}
+
 (async () => {
   fs.mkdirSync(REPORT_DIR, { recursive: true });
-  const notes = { networkConsoleErrors: 0, tesseractPageErrors: 0 };
+  const notes = { networkConsoleErrors: 0 };
   const results = {};
   let failure = null;
   const browser = await chromium.launch();
@@ -427,6 +527,12 @@ async function runUnknownGame(browser, notes) {
       failure = failure || `unknown-game: ${error.message}`;
       results['unknown-game'] = { error: error.message };
     }
+    try {
+      results['ocr-fallback'] = await runOcrFallback(browser, notes);
+    } catch (error) {
+      failure = failure || `ocr-fallback: ${error.message}`;
+      results['ocr-fallback'] = { error: error.message };
+    }
   } finally {
     await Promise.race([browser.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 8000))]);
   }
@@ -436,7 +542,6 @@ async function runUnknownGame(browser, notes) {
     profiles: results,
     ignored: {
       localPreview404ConsoleErrors: notes.networkConsoleErrors,
-      tesseractWorkerPageErrors: notes.tesseractPageErrors,
     },
     failure,
   };

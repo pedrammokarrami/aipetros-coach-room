@@ -3,7 +3,9 @@ name: coach intelligence acceptance
 # Build this repository, run the Game Intelligence unit suite, check the built
 # bundle carries the workspace strings the deploy reads back, then walk the
 # real screenshot journey in Chromium at desktop, tablet, iPhone 15 Pro Max and
-# iPhone SE sizes. Nothing passes merely because the page answered 200.
+# iPhone SE sizes, score six HUD genres against authored ground truth, and
+# check the live production coach answers, follows up, times out, retries and
+# aborts honestly. Nothing passes merely because the page answered 200.
 
 on:
   push:
@@ -13,6 +15,8 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'scripts/coach-acceptance.cjs'
+      - 'scripts/coach-benchmark.cjs'
+      - 'scripts/coach-live-ai.ts'
       - 'playwright.intelligence.config.js'
       - '.github/workflows/coach-intelligence.yml'
   workflow_dispatch:
@@ -92,6 +96,14 @@ jobs:
         env:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p coach-report && timeout 300 node scripts/coach-acceptance.cjs
+
+      - name: The six-genre screenshot benchmark
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p coach-report/benchmark && timeout 300 node scripts/coach-benchmark.cjs
+
+      - name: The production live coach, end to end
+        run: timeout 240 npx tsx scripts/coach-live-ai.ts
 
       - name: Keep the evidence
         if: always()

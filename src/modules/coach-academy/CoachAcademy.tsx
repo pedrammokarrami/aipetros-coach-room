@@ -975,6 +975,12 @@ export function CoachAcademy() {
                     data-ready={read && !reading ? 'true' : 'false'}
                     data-kind={media?.kind || read?.kind || 'image'}
                     data-readable={read ? (read.readable ? 'true' : 'false') : 'false'}
+                    data-ocr-status={read?.ocr.status || 'not-run'}
+                    data-ocr-engine={read?.ocr.engine || 'none'}
+                    data-ocr-lines={read ? read.ocr.lines.length : 0}
+                    data-detections={read ? read.detections.length : 0}
+                    data-width={read ? read.width : 0}
+                    data-height={read ? read.height : 0}
                     className="flex flex-col gap-1.5 rounded-2xl border border-cyan-400/25 bg-cyan-500/[0.05] px-3 py-2"
                   >
                     <div className="flex items-center justify-between gap-2">

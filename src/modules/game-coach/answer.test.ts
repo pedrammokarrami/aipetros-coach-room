@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCoachAnswer } from './answer';
+import { buildCoachAnswer, fromLivePayload, liveAnswerReferencesEvidence } from './answer';
 import { fallbackRecords } from './game-catalog';
 import { FALLBACK_PALETTE } from './screenshot';
 import type { GameMatch, ScreenshotRead } from './types';
+import type { LiveCoachPayload } from './coach-api';
 
 const valorant = fallbackRecords().find((entry) => entry.id === 'valorant')!;
 const match: GameMatch = {
@@ -120,4 +121,88 @@ test('Persian answers use the built-in Persian reference steps', async () => {
   assert.ok(answer.steps.some((line) => /هدف|HUD|پناه/.test(line)));
   assert.ok(answer.recommendedAction.length > 0);
   assert.ok(answer.warnings.some((line) => /اسکرین‌شات/.test(line) || /مربی زنده/.test(line) || /بازی/.test(line)));
+});
+
+function livePayload(overrides: Partial<LiveCoachPayload['structured']> = {}): LiveCoachPayload {
+  return {
+    endpoint: 'https://aigameria.com/aigameria-ask/api/v1/ask',
+    elapsedMs: 1200,
+    markdown: '## VALORANT\nHold Site A and listen for the defuse.',
+    structured: {
+      game: 'VALORANT',
+      topic: 'objective steps from the visible HUD',
+      summary: 'Spike is planted at Site A.',
+      steps: ['Hold the doorway to Site A', 'Listen for the defuse sound'],
+      loadout_or_settings: ['Keep 100 health'],
+      pro_tips: ['Do not push alone'],
+      sources: [{ title: 'Guide', url: 'https://example.com/guide' }],
+      language: 'en',
+      ...overrides,
+    },
+    raw: {},
+  };
+}
+
+test('a live answer that cites the visible objective is used as the live steps', () => {
+  const payload = livePayload();
+  const screenshot = read({
+    objectiveText: 'SPIKE PLANTED',
+    keywords: ['spike', 'planted'],
+  });
+  const confirmed = { ...match, game: { ...valorant, catalogue: true } };
+  assert.equal(liveAnswerReferencesEvidence(payload, screenshot), true);
+  const answer = fromLivePayload(payload, {
+    question: 'What next?',
+    language: 'en',
+    gameMatch: confirmed,
+    screenshot,
+  });
+  assert.equal(answer.source, 'live');
+  assert.ok(answer.steps[0].includes('Hold the doorway'));
+  assert.equal(answer.confidence, 'high');
+  assert.equal(
+    answer.warnings.some((line) => /live coach did not answer/i.test(line)),
+    false,
+    'a live answer must not claim the live coach did not answer',
+  );
+  assert.ok(answer.evidence.some((line) => line.includes('Live coach')));
+});
+
+test('generic live settings that ignore the HUD do not replace the screenshot steps', () => {
+  const payload = livePayload({
+    summary: 'These settings fit most players.',
+    steps: ['Use 800 DPI and 0.35 sensitivity', 'Lower graphics settings'],
+    loadout_or_settings: ['800 DPI', '0.35 sens'],
+  });
+  const screenshot = read({
+    objectiveText: 'SPIKE PLANTED',
+    keywords: ['spike', 'planted'],
+  });
+  assert.equal(liveAnswerReferencesEvidence(payload, screenshot), false);
+  const answer = fromLivePayload(payload, {
+    question: 'What next?',
+    language: 'en',
+    gameMatch: match,
+    screenshot,
+  });
+  assert.ok(answer.steps[0].includes('SPIKE PLANTED'), 'the screenshot objective leads the steps');
+  assert.ok(answer.warnings.some((line) => /did not cite the visible HUD/i.test(line)));
+  assert.ok(answer.alternative.includes('not tied to the visible HUD'));
+  assert.equal(answer.confidence, 'medium');
+});
+
+test('a live answer with no screenshot stays a low-confidence live note', () => {
+  const payload = livePayload({
+    summary: 'General game guidance.',
+    steps: ['Check the objective on screen'],
+  });
+  const answer = fromLivePayload(payload, {
+    question: 'What next?',
+    language: 'en',
+    gameMatch: match,
+    screenshot: null,
+  });
+  assert.equal(answer.source, 'live');
+  assert.equal(answer.confidence, 'low');
+  assert.ok(answer.warnings.some((line) => /No screenshot was attached/i.test(line)));
 });

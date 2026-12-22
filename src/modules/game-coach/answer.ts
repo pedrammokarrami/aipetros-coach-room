@@ -96,13 +96,60 @@ function evidenceOf(read: ScreenshotRead | null): string[] {
   return evidence;
 }
 
+const EVIDENCE_STOP_WORDS = new Set([
+  'screen', 'screenshot', 'device', 'frame', 'read', 'from', 'with', 'text',
+  'lines', 'line', 'light', 'contrast', 'saturation', 'level', 'scene', 'dark',
+  'bright', 'mixed', 'detected', 'elements', 'orientation', 'landscape',
+  'portrait', 'square', 'facts', 'visual', 'candidate', 'candidates', 'shown',
+  'this', 'that', 'have', 'were', 'size', 'image', 'photo', 'video', 'colour',
+  'colors', 'color', 'analysis', 'analysed', 'analyzed', 'corner', 'region',
+  'strip', 'area', 'panel', 'opened', 'both', 'left', 'right', 'centre', 'center',
+]);
+
+function evidenceTokens(read: ScreenshotRead | null): string[] {
+  if (!read) return [];
+  const source = [
+    read.objectiveText,
+    ...read.keywords,
+    ...read.ocr.lines.map((line) => line.text),
+  ].join(' ');
+  const tokens = source.match(/[\p{L}\p{N}]{4,}/gu) || [];
+  return Array.from(
+    new Set(
+      tokens
+        .map((token) => token.toLowerCase())
+        .filter((token) => !EVIDENCE_STOP_WORDS.has(token)),
+    ),
+  ).slice(0, 16);
+}
+
+/** Whether a live answer actually cites the words the screenshot shows. */
+export function liveAnswerReferencesEvidence(
+  payload: LiveCoachPayload,
+  read: ScreenshotRead | null,
+): boolean {
+  const tokens = evidenceTokens(read);
+  if (tokens.length === 0) return false;
+  const text = [
+    payload.markdown,
+    payload.structured.summary,
+    ...payload.structured.steps,
+    ...payload.structured.loadout_or_settings,
+    ...payload.structured.pro_tips,
+  ]
+    .join(' ')
+    .toLowerCase();
+  return tokens.some((token) => text.includes(token));
+}
+
 function localSections(params: {
   question: string;
   language: string;
   gameMatch: GameMatch;
   screenshot: ScreenshotRead | null;
+  liveAnswered?: boolean;
 }): Omit<CoachAnswer, 'language' | 'gameName' | 'gameId' | 'templateKey' | 'sources' | 'videoGuides' | 'followUps' | 'markdown' | 'rawStructured'> {
-  const { question, language, gameMatch, screenshot } = params;
+  const { question, language, gameMatch, screenshot, liveAnswered = false } = params;
   const game = gameMatch.game;
   const fa = isFa(language);
   const whatISee: string[] = [];
@@ -313,11 +360,13 @@ function localSections(params: {
       'The exact stage, mission or chapter was not verified from a stage map.',
       'مرحله، مأموریت یا فصل دقیق از نقشهٔ مرحله تأیید نشد.',
     ),
-    pick(
-      language,
-      'The live coach did not answer; the steps are saved reference steps for this genre.',
-      'مربی زنده جواب نداد؛ مراحل، مراحل مرجع ذخیره‌شدهٔ این ژانر هستند.',
-    ),
+    liveAnswered
+      ? ''
+      : pick(
+          language,
+          'The live coach did not answer; the steps are saved reference steps for this genre.',
+          'مربی زنده جواب نداد؛ مراحل، مراحل مرجع ذخیره‌شدهٔ این ژانر هستند.',
+        ),
   ]);
   if (screenshot?.ocr.status === 'unavailable') uncertainty.push(screenshot.ocr.error || 'OCR unavailable.');
 
@@ -358,7 +407,7 @@ function localSections(params: {
   };
 }
 
-function fromLivePayload(
+export function fromLivePayload(
   payload: LiveCoachPayload,
   params: {
     question: string;
@@ -367,33 +416,58 @@ function fromLivePayload(
     screenshot: ScreenshotRead | null;
   },
 ): Omit<CoachAnswer, 'language' | 'gameName' | 'gameId' | 'templateKey' | 'sources' | 'videoGuides' | 'followUps' | 'markdown' | 'rawStructured'> {
-  const local = localSections(params);
+  const local = localSections({ ...params, liveAnswered: true });
   const live = payload.structured;
-  const steps = listOr(live.steps, local.steps);
+  const tied = liveAnswerReferencesEvidence(payload, params.screenshot);
+  const steps = tied ? listOr(live.steps, local.steps) : local.steps;
   const warnings = uniqueStrings([
     ...local.uncertainties,
+    params.screenshot && !tied
+      ? pick(
+          params.language,
+          'The live coach answered, but it did not cite the visible HUD or objective; the steps follow the screenshot reading.',
+          'مربی زنده جواب داد ولی به HUD یا هدف قابل‌مشاهده اشاره نکرد؛ مراحل از خوانش اسکرین‌شات می‌آیند.',
+        )
+      : '',
     ...live.pro_tips.slice(0, 2),
   ]);
   const alternative = live.loadout_or_settings.length
-    ? `${pick(params.language, 'Settings / loadout from the live coach', 'تنظیمات / لوداوت از مربی زنده')}: ${live.loadout_or_settings.join(' · ')}`
+    ? `${pick(
+        params.language,
+        tied
+          ? 'Settings / loadout from the live coach'
+          : 'General settings / loadout from the live coach (not tied to the visible HUD)',
+        tied
+          ? 'تنظیمات / لوداوت از مربی زنده'
+          : 'تنظیمات / لوداوت عمومی از مربی زنده (وابسته به HUD قابل‌مشاهده نیست)',
+      )}: ${live.loadout_or_settings.join(' · ')}`
     : local.alternative;
+  const hasEvidence = Boolean(
+    params.screenshot &&
+      (params.screenshot.ocr.lines.length > 0 || params.screenshot.detections.length > 0),
+  );
   const confidence: CoachAnswer['confidence'] =
-    params.screenshot && (params.screenshot.ocr.lines.length > 0 || params.screenshot.detections.length > 0)
-      ? params.gameMatch.needsConfirmation
-        ? 'medium'
-        : 'high'
-      : 'medium';
+    !params.screenshot
+      ? 'low'
+      : tied && hasEvidence && params.gameMatch.game?.catalogue
+        ? 'high'
+        : hasEvidence
+          ? 'medium'
+          : 'low';
   return {
     source: 'live',
     whatISee: local.whatISee,
-    currentSituation: cleanText(live.summary) || local.currentSituation,
+    currentSituation: tied && cleanText(live.summary) ? cleanText(live.summary) : local.currentSituation,
     objective: local.objective,
     problem: local.problem,
     recommendedAction: steps[0] || local.recommendedAction,
     steps,
     warnings,
     alternative,
-    evidence: uniqueStrings([...local.evidence, `Live coach: ${payload.endpoint}`]),
+    evidence: uniqueStrings([
+      ...local.evidence,
+      `Live coach: ${payload.endpoint}${tied ? '' : ' (general answer)'}`,
+    ]),
     confidence,
     uncertainties: local.uncertainties,
   };
@@ -465,7 +539,9 @@ export async function buildCoachAnswer(params: {
     live = await askLiveCoach({
       question: prompt,
       game: gameMatch.game?.name,
-      topic: 'screenshot coach',
+      topic: screenshot?.objectiveText
+        ? 'objective steps from the visible HUD'
+        : 'screenshot game coach steps',
       language,
       timeoutMs: 34_000,
       signal: params.signal,
