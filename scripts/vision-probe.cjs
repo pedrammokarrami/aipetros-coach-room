@@ -54,18 +54,22 @@ const CANDIDATES = [
   const result = { checkedAt: new Date().toISOString(), scriptUrl: SCRIPT_URL, model: MODEL, candidates: [], error: null };
   try {
     await page.setContent('<!doctype html><html><body></body></html>');
-    await page.addScriptTag({ url: SCRIPT_URL });
-    await page.waitForFunction(() => !!window.transformers, null, { timeout: 30000 });
     const payload = CANDIDATES.map((candidate) => ({
       id: candidate.id,
       url: dataUrl(path.join(PHOTOS, candidate.file)),
       crop: candidate.crop || null,
     }));
     const run = await page.evaluate(
-      async ({ payload, model }) => {
-        const t = window.transformers;
+      async ({ payload, model, scriptUrl }) => {
+        let t;
+        try {
+          t = await import(scriptUrl);
+        } catch (error) {
+          return { error: `import: ${String(error && error.message ? error.message : error)}`, loadMs: 0, results: [] };
+        }
         try {
           t.env.allowLocalModels = false;
+          t.env.backends.onnx.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';
         } catch {}
         const started = performance.now();
         let detector;
@@ -116,7 +120,7 @@ const CANDIDATES = [
           : null;
         return { error: null, loadMs, results, memoryMb: memory };
       },
-      { payload, model: MODEL },
+      { payload, model: MODEL, scriptUrl: SCRIPT_URL },
     );
     result.loadMs = run.loadMs;
     result.memoryMb = run.memoryMb || null;
