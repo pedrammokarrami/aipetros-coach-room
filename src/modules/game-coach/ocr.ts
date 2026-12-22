@@ -192,6 +192,12 @@ async function nativeOcr(
   return dedupeLines(lines);
 }
 
+function timed(ms: number): Promise<null> {
+  return new Promise((resolve) => {
+    window.setTimeout(() => resolve(null), ms);
+  });
+}
+
 async function tesseractOcr(
   canvas: HTMLCanvasElement,
   width: number,
@@ -207,11 +213,53 @@ async function tesseractOcr(
   for (const code of attempts) {
     let worker: TesseractWorker | null = null;
     try {
-      worker = await tesseract.createWorker(code, 1, {
-        logger: undefined,
-      });
-      const result = await worker.recognize(canvas);
-      const rawLines = Array.isArray(result?.data?.lines) ? result.data.lines : [];
+      let pending: Promise<TesseractWorker> | null = null;
+      worker = await Promise.race([
+        (pending = tesseract.createWorker(code)).catch((error) => {
+          lastError = error instanceof Error ? error.message : String(error);
+          return null;
+        }),
+        timed(6000),
+      ]);
+      if (!worker) {
+        // A worker that finishes its load after the wait is stopped at once.
+        if (pending) {
+          void pending
+            .then((late) => {
+              if (late) return late.terminate();
+              return null;
+            })
+            .catch(() => undefined);
+        }
+        continue;
+      }
+      const activeWorker = worker;
+      let stopped = false;
+      const stopLate = () => {
+        if (stopped) return;
+        stopped = true;
+        void activeWorker.terminate().catch(() => undefined);
+      };
+      let result: Awaited<ReturnType<TesseractWorker['recognize']>> | null = null;
+      try {
+        result = await Promise.race([
+          activeWorker.recognize(canvas),
+          new Promise<null>((resolve) => {
+            window.setTimeout(() => {
+              stopLate();
+              resolve(null);
+            }, 8000);
+          }),
+        ]);
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        result = null;
+      }
+      if (!result) {
+        stopLate();
+        continue;
+      }
+      const rawLines = Array.isArray(result.data.lines) ? result.data.lines : [];
       const lines: OcrLine[] = [];
       for (const line of rawLines) {
         const text = cleanText(line.text);
@@ -242,7 +290,7 @@ async function tesseractOcr(
     } finally {
       if (worker) {
         try {
-          await worker.terminate();
+          await Promise.race([worker.terminate(), timed(1500)]);
         } catch {
           // A worker that cannot stop is left to the browser to clear.
         }
