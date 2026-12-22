@@ -377,10 +377,30 @@ export async function generateAcademyPlan({
   });
 
   let state: EngineState | null = null;
-  try {
-    state = (await engine.generate(cleanRequest)) as unknown as EngineState;
-  } catch {
-    state = null;
+  if (skipNetwork) {
+    // The workspace already identified the game and screenshot; the training
+    // plan is composed from that context without asking the external stores
+    // again (which a browser page cannot read cross-origin in anyway).
+    const localIntent = refineIntent('tutorial', cleanRequest);
+    const localTemplate = templateKeyFor('', cleanRequest, localIntent);
+    state = {
+      gameName: String(gameName || '').trim() || null,
+      genre: localTemplate,
+      gameMetadata: {
+        providerId: String(gameName || '').trim() ? 'catalogue' : 'request',
+        genres: [],
+      },
+      intent: { type: localIntent, topic: '', objective: cleanRequest },
+      discoveredResources: { videos: [], maps: [], sources: [] },
+      layout: { name: localTemplate },
+      errors: [],
+    };
+  } else {
+    try {
+      state = (await engine.generate(cleanRequest)) as unknown as EngineState;
+    } catch {
+      state = null;
+    }
   }
 
   const meta = (state?.gameMetadata ?? null) as Record<string, unknown> | null;
