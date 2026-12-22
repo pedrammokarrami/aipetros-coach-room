@@ -12,6 +12,7 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'scripts/coach-acceptance.cjs'
       - 'playwright.intelligence.config.js'
       - '.github/workflows/coach-intelligence.yml'
   workflow_dispatch:
