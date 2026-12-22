@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'feat/visual-game-understanding'
+      - 'feat/visual-understanding'
     paths:
       - 'src/modules/game-coach/**'
       - 'fixtures/vision/**'

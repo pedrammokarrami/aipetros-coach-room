@@ -1,14 +1,47 @@
 // Model probe: runs the real RT-DETRv2 object detector in Chromium on the
 // candidate fixture photos and prints what it actually detects.
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('@playwright/test');
 
 const ROOT = path.join(__dirname, '..');
 const PHOTOS = path.join(ROOT, 'fixtures', 'vision', 'photos');
+const PUBLIC = path.join(ROOT, 'public');
 const OUT = path.join(ROOT, 'vision-report');
 const SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
 const MODEL = 'onnx-community/rtdetr_v2_r18vd-ONNX';
+
+const MIME = {
+  '.html': 'text/html',
+  '.json': 'application/json',
+  '.onnx': 'application/octet-stream',
+  '.js': 'application/javascript',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+};
+
+function servePublic() {
+  return new Promise((resolve) => {
+    const server = http.createServer((request, response) => {
+      const urlPath = decodeURIComponent((request.url || '/').split('?')[0]);
+      const file = urlPath === '/' ? null : path.join(PUBLIC, urlPath);
+      if (!file) {
+        response.writeHead(200, { 'Content-Type': 'text/html' });
+        response.end('<!doctype html><html><body></body></html>');
+        return;
+      }
+      if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+        response.writeHead(404, { 'Content-Type': 'text/plain' });
+        response.end('not found');
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+      fs.createReadStream(file).pipe(response);
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
 
 function dataUrl(file) {
   const ext = path.extname(file).toLowerCase();
@@ -45,6 +78,7 @@ const CANDIDATES = [
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
+  const { server, port } = await servePublic();
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   page.on('console', (message) => {
@@ -53,7 +87,7 @@ const CANDIDATES = [
   page.on('pageerror', (error) => console.log('pageerror:', error.message.slice(0, 300)));
   const result = { checkedAt: new Date().toISOString(), scriptUrl: SCRIPT_URL, model: MODEL, candidates: [], error: null };
   try {
-    await page.setContent('<!doctype html><html><body></body></html>');
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
     const payload = CANDIDATES.map((candidate) => ({
       id: candidate.id,
       url: dataUrl(path.join(PHOTOS, candidate.file)),
@@ -68,6 +102,7 @@ const CANDIDATES = [
           return { error: `import: ${String(error && error.message ? error.message : error)}`, loadMs: 0, results: [] };
         }
         try {
+          t.env.allowRemoteModels = true;
           t.env.allowLocalModels = false;
           t.env.backends.onnx.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';
         } catch {}
@@ -135,8 +170,10 @@ const CANDIDATES = [
     console.log('PROBE FAILED', result.error.slice(0, 600));
   } finally {
     await Promise.race([browser.close().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5000))]);
+    server.close();
   }
   fs.writeFileSync(path.join(OUT, 'probe-report.json'), JSON.stringify(result, null, 2));
+  process.exit(result.error ? 1 : 0);
 })().catch((error) => {
   console.error('PROBE ERROR', error);
   process.exit(1);
