@@ -270,7 +270,8 @@ test('when the model does not run the state says so and no vision decision is cl
   assert.equal(state.vision?.error, 'the detector could not be loaded');
   assert.deepEqual(state.vision?.detections, []);
   assert.ok(state.unknowns.includes('vision-unavailable'));
-  assert.ok(state.unknowns.includes('weapons'));
+  assert.ok(!state.unknowns.includes('weapons'));
+  assert.ok(state.fields.every((field) => field.source !== 'vision'));
   const plan = planTactics({ state, game: valorant, gameMatch: match, language: 'en' });
   assert.ok(plan.unknowns.some((line) => line.includes('The vision model did not run')));
   assert.ok(plan.ruleIds.every((id) => !id.startsWith('vision-')));

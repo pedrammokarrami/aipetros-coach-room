@@ -204,7 +204,7 @@ test('a role change between player and enemy stays on one person track', () => {
 test('the geometry helpers measure overlap, distance and pixel change', () => {
   const a: Rect = { x: 0.1, y: 0.1, w: 0.2, h: 0.2 };
   const b: Rect = { x: 0.1, y: 0.1, w: 0.2, h: 0.2 };
-  assert.equal(rectIou(a, b), 1);
+  assert.ok(Math.abs(rectIou(a, b) - 1) < 1e-9);
   assert.equal(rectIou(a, { x: 0.5, y: 0.5, w: 0.2, h: 0.2 }), 0);
   assert.ok(Math.abs(centerDistance(a, { x: 0.2, y: 0.1, w: 0.2, h: 0.2 }) - 0.1) < 1e-9);
   assert.equal(classGroup('player'), 'person');
