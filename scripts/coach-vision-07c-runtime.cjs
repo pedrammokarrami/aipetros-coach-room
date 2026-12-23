@@ -754,8 +754,21 @@ async function main() {
     log(`07C WEBGPU ${JSON.stringify({ checks: report.webgpuFallback.checks, errorMessage: report.webgpuFallback.errorMessage, status: report.webgpuFallback.status, runtime: report.webgpuFallback.runtime, notes: report.webgpuFallback.notes })}`);
     await context.close().catch(() => undefined);
 
-    log('07C DEVICE matrix browser emulation');
-    report.devices = await deviceMatrixCheck(truth);
+    const physicalDevices = [
+      { id: 'physical-iphone', platform: 'iOS Safari / PWA', status: 'NOT TESTED', reason: 'No physical iPhone is available in this CI environment' },
+      { id: 'physical-android', platform: 'Android Chrome', status: 'NOT TESTED', reason: 'No physical Android device is available in this CI environment' },
+      { id: 'physical-webgpu', platform: 'WebGPU hardware', status: 'NOT TESTED', reason: 'CI Chromium is CPU/WASM; real WebGPU hardware was not available' },
+    ];
+    try {
+      const saved = JSON.parse(fs.readFileSync(path.join(REPORT_DIR, 'devices.json'), 'utf8'));
+      report.devices = {
+        tests: Array.isArray(saved.tests) ? saved.tests : [],
+        physicalDevices: Array.isArray(saved.physicalDevices) ? saved.physicalDevices : physicalDevices,
+      };
+    } catch {
+      report.devices = { tests: [], physicalDevices };
+    }
+    log(`07C DEVICES loaded ${report.devices.tests.length} emulated device results`);
     report.checks = buildChecks(report);
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(path.join(REPORT_DIR, 'mission-07c-report.json'), JSON.stringify(report, null, 2));

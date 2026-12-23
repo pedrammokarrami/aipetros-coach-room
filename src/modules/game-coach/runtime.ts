@@ -123,6 +123,16 @@ export async function detectRuntimeCapabilities(): Promise<RuntimeCapabilities> 
   return base;
 }
 
+/** Hides a broken WebGPU adapter while the WASM CPU fallback is initialised. */
+export function disableWebGpuForFallback(): void {
+  if (typeof navigator === 'undefined') return;
+  try {
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined });
+  } catch {
+    // A read-only navigator keeps the wasm-only device option.
+  }
+}
+
 export interface SecondaryScheduleInput {
   enabled: boolean;
   profile: GenreProfileKey;

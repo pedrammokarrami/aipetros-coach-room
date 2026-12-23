@@ -12,6 +12,7 @@ on:
     paths:
       - 'src/**'
       - 'scripts/coach-vision-07c-runtime.cjs'
+      - 'scripts/coach-vision-07c-devices.cjs'
       - 'scripts/coach-vision-07b.cjs'
       - '.github/workflows/coach-vision-07c-runtime.yml'
   workflow_dispatch:
@@ -122,7 +123,19 @@ jobs:
           mkdir -p vision-report/07b
           timeout 300 node scripts/coach-vision-07b-fixtures.cjs
 
-      - name: Mission 07C runtime benchmark and device checks
+      - name: Mission 07C device matrix (browser emulation)
+        id: devices_07c
+        continue-on-error: true
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/07c && timeout 900 node scripts/coach-vision-07c-devices.cjs
+
+      - name: Use the Mission 07B Playwright/Chromium version for the accuracy benchmark
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Mission 07C runtime benchmark
         id: runtime_07c
         continue-on-error: true
         env:
@@ -143,7 +156,7 @@ jobs:
       - name: Mission 07C gate summary
         if: always()
         run: |
-          echo "mission07c-runtime=${{ steps.runtime_07c.outcome }}"
+          echo "mission07c-devices=${{ steps.devices_07c.outcome }} mission07c-runtime=${{ steps.runtime_07c.outcome }}"
           node -e '
             const fs = require("node:fs");
             const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };

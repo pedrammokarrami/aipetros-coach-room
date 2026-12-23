@@ -52,6 +52,7 @@ import {
   chooseExecutionBackend,
   decideSecondaryRun,
   detectRuntimeCapabilities,
+  disableWebGpuForFallback,
   type ExecutionBackend,
   type ExecutionPreference,
   type RuntimeCapabilities,
@@ -733,6 +734,7 @@ async function configureTransformers(module: TransformersModule, local: boolean)
 }
 
 let importer: Promise<TransformersModule | null> | null = null;
+let freshImporter: Promise<TransformersModule | null> | null = null;
 let detectorPromise: Promise<DetectorLoad | null> | null = null;
 let lastError = '';
 let activeExecutionPreference: ExecutionPreference = 'auto';
@@ -751,29 +753,48 @@ export function detectVisionRuntimeCapabilities(): Promise<RuntimeCapabilities> 
   return runtimeCapabilitiesPromise;
 }
 
-async function loadTransformers(): Promise<TransformersModule | null> {
+async function importTransformers(fresh: boolean): Promise<TransformersModule> {
+  installModelCache();
+  const suffix = fresh ? '?runtime=wasm-fallback' : '';
+  const attempts = [
+    { url: `${VISION_LOCAL_SCRIPT_URL}${suffix}`, local: true },
+    { url: `${VISION_SCRIPT_URL}${suffix}`, local: false },
+  ];
+  if (fresh) {
+    attempts.push(
+      { url: VISION_LOCAL_SCRIPT_URL, local: true },
+      { url: VISION_SCRIPT_URL, local: false },
+    );
+  }
+  let firstError = '';
+  for (const attempt of attempts) {
+    try {
+      const module = (await import(/* @vite-ignore */ attempt.url)) as unknown as TransformersModule;
+      localRuntime = attempt.local;
+      await configureTransformers(module, attempt.local);
+      return module;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!firstError) firstError = message;
+    }
+  }
+  throw new Error(firstError || 'transformers.js could not be imported');
+}
+
+async function loadTransformers(fresh = false): Promise<TransformersModule | null> {
   if (typeof window === 'undefined') return null;
+  if (fresh) {
+    if (!freshImporter) {
+      freshImporter = importTransformers(true).catch((error) => {
+        lastError = error instanceof Error ? error.message : String(error);
+        freshImporter = null;
+        return null;
+      });
+    }
+    return freshImporter;
+  }
   if (!importer) {
-    importer = (async () => {
-      installModelCache();
-      const attempts = [
-        { url: VISION_LOCAL_SCRIPT_URL, local: true },
-        { url: VISION_SCRIPT_URL, local: false },
-      ];
-      let firstError = '';
-      for (const attempt of attempts) {
-        try {
-          const module = (await import(/* @vite-ignore */ attempt.url)) as unknown as TransformersModule;
-          localRuntime = attempt.local;
-          await configureTransformers(module, attempt.local);
-          return module;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          if (!firstError) firstError = message;
-        }
-      }
-      throw new Error(firstError || 'transformers.js could not be imported');
-    })().catch((error) => {
+    importer = importTransformers(false).catch((error) => {
       lastError = error instanceof Error ? error.message : String(error);
       importer = null;
       return null;
@@ -800,7 +821,8 @@ async function detectWithBackend(
 }
 
 async function recoverOnWasm(modelId: string, cause: string): Promise<DetectorLoad | null> {
-  const module = await loadTransformers();
+  disableWebGpuForFallback();
+  const module = (await loadTransformers(true)) || (await loadTransformers());
   if (!module) return null;
   const started = performance.now();
   const detector = await detectWithBackend(module, modelId, 'wasm');
@@ -835,7 +857,9 @@ async function createDetector(modelId: string): Promise<DetectorLoad | null> {
     const firstError = error instanceof Error ? error.message : String(error);
     if (choice.backend === 'webgpu') {
       try {
-        const detector = await detectWithBackend(module, modelId, 'wasm');
+        disableWebGpuForFallback();
+        const fallbackModule = await loadTransformers(true);
+        const detector = await detectWithBackend(fallbackModule || module, modelId, 'wasm');
         return {
           detector,
           loadMs: Math.round(performance.now() - started),
