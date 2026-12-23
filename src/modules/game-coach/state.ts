@@ -374,6 +374,7 @@ export function readGameState(
       events: vision.events,
       sports: vision.sports,
       secondary: vision.secondary,
+      runtime: vision.runtime,
     };
     if (vision.status === 'ready') {
       const vFields = visionStateFields({

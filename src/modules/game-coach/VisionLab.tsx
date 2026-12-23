@@ -43,10 +43,12 @@ import {
   VISION_MODEL_SIZE_MB,
   isReliableDetection,
   readVisualFrame,
+  resetVisionScheduler,
   setActiveGenreProfile,
   setVisionConfig,
   visionLastError,
 } from './vision';
+import { resetOcrBuffers } from './ocr';
 
 const MAX_SIDE = 1280;
 const FRAME_LANGUAGE = 'en';
@@ -96,6 +98,14 @@ interface StateSnapshot {
   profileFallback: boolean;
   events: number;
   secondaryStatus: string;
+  runtimeBackend: string;
+  runtimeFallback: boolean;
+  secondaryRan: boolean;
+  schedulerRuns: number;
+  schedulerSkips: number;
+  cacheHits: number;
+  cacheMisses: number;
+  cacheStores: number;
 }
 
 interface FrameOutcome {
@@ -109,6 +119,8 @@ interface FrameOutcome {
   after: GameState;
   decision: PlanSnapshot;
   beforeDecision: PlanSnapshot;
+  processingMs: number;
+  peakMemoryMb: number | null;
 }
 
 function snapshotPlan(plan: TacticalPlan): PlanSnapshot {
@@ -145,6 +157,14 @@ function snapshotState(state: GameState): StateSnapshot {
     profileFallback: Boolean(state.vision?.profile?.fallback),
     events: (state.vision?.events || []).length,
     secondaryStatus: state.vision?.secondary?.status || 'none',
+    runtimeBackend: state.vision?.runtime?.backend || 'none',
+    runtimeFallback: Boolean(state.vision?.runtime?.fallback),
+    secondaryRan: Boolean(state.vision?.secondary?.ran),
+    schedulerRuns: state.vision?.runtime?.scheduler.runs ?? 0,
+    schedulerSkips: state.vision?.runtime?.scheduler.skips ?? 0,
+    cacheHits: state.vision?.runtime?.cache.hits ?? 0,
+    cacheMisses: state.vision?.runtime?.cache.misses ?? 0,
+    cacheStores: state.vision?.runtime?.cache.stores ?? 0,
   };
 }
 
@@ -153,6 +173,8 @@ function outcomeJson(outcome: FrameOutcome) {
     frameIndex: outcome.frameIndex,
     name: outcome.name,
     timestamp: outcome.timestamp,
+    processingMs: outcome.processingMs,
+    peakMemoryMb: outcome.peakMemoryMb,
     result: outcome.result,
     ocrLines: outcome.ocrLines,
     before: snapshotState(outcome.before),
@@ -241,6 +263,8 @@ export default function VisionLab() {
     runRef.current = run;
     for (const url of previewsRef.current) URL.revokeObjectURL(url);
     previewsRef.current = [];
+    resetVisionScheduler();
+    resetOcrBuffers();
     const parsed = requested !== undefined ? requested : Number(thresholdRef.current);
     const limit = Number.isFinite(parsed)
       ? Math.min(0.9, Math.max(0.05, parsed))
@@ -273,10 +297,19 @@ export default function VisionLab() {
       gold: number | null;
       level: number | null;
     } | null = null;
+    let peakMemoryMb = 0;
+    const heapNow = (): number | null => {
+      const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+      if (!memory) return null;
+      const value = Number((memory.usedJSHeapSize / (1024 * 1024)).toFixed(1));
+      if (value > peakMemoryMb) peakMemoryMb = value;
+      return value;
+    };
     for (let index = 0; index < selected.length; index += 1) {
       if (runRef.current !== run) break;
       const file = selected[index];
       const timestamp = new Date().toISOString();
+      const frameStarted = performance.now();
       try {
         const bitmap = await createImageBitmap(file);
         const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height, 1));
@@ -370,6 +403,7 @@ export default function VisionLab() {
         previewsRef.current.push(previewUrl);
         if (read) releaseScreenshot(read);
         if (runRef.current !== run) break;
+        heapNow();
         collected.push({
           frameIndex: index,
           name: file.name,
@@ -381,6 +415,8 @@ export default function VisionLab() {
           after,
           decision: snapshotPlan(plan),
           beforeDecision: snapshotPlan(beforePlan),
+          processingMs: Math.round(performance.now() - frameStarted),
+          peakMemoryMb: peakMemoryMb || null,
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -402,6 +438,7 @@ export default function VisionLab() {
         const afterFailed = readGameState(null, match, failed);
         const previewUrl = URL.createObjectURL(file);
         previewsRef.current.push(previewUrl);
+        heapNow();
         collected.push({
           frameIndex: index,
           name: file.name,
@@ -413,6 +450,8 @@ export default function VisionLab() {
           after: afterFailed,
           decision: snapshotPlan(emptyPlan),
           beforeDecision: snapshotPlan(emptyPlan),
+          processingMs: Math.round(performance.now() - frameStarted),
+          peakMemoryMb: peakMemoryMb || null,
         });
       }
       if (runRef.current !== run) break;
@@ -423,6 +462,7 @@ export default function VisionLab() {
   };
 
   const last = outcomes.length > 0 ? outcomes[outcomes.length - 1] : null;
+  const lastRuntime = last ? last.result.runtime || null : null;
   const status = busy ? 'loading' : last ? last.result.status : 'idle';
   const framesJson = useMemo(() => JSON.stringify(outcomes.map(outcomeJson), null, 2), [outcomes]);
   const lastJson = useMemo(
@@ -642,6 +682,35 @@ export default function VisionLab() {
             </span>
             {last && last.result.status === 'ready' && last.result.loadMs ? (
               <span className="text-slate-400">model load {last.result.loadMs} ms</span>
+            ) : null}
+            {last && lastRuntime ? (
+              <span
+                data-testid="vision-runtime"
+                data-backend={lastRuntime.backend}
+                data-requested={lastRuntime.requested}
+                data-fallback={String(lastRuntime.fallback)}
+                data-fallback-error={lastRuntime.fallbackError || ''}
+                data-webgpu={String(lastRuntime.webgpuAvailable)}
+                data-wasm={String(lastRuntime.wasmAvailable)}
+                data-threads={String(lastRuntime.threads)}
+                data-scheduler-runs={lastRuntime.scheduler.runs}
+                data-scheduler-skips={lastRuntime.scheduler.skips}
+                data-cache-enabled={String(lastRuntime.cache.enabled)}
+                data-cache-hits={lastRuntime.cache.hits}
+                data-cache-misses={lastRuntime.cache.misses}
+                data-cache-stores={lastRuntime.cache.stores}
+                data-local-runtime={String(Boolean(lastRuntime.cache.localRuntime))}
+                data-secondary-ran={String(Boolean(last.result.secondary?.ran))}
+                className="rounded-full border border-violet-400/30 bg-violet-500/10 px-3 py-1 font-semibold text-violet-100"
+              >
+                runtime {lastRuntime.backend}
+                {lastRuntime.fallback ? ' (fallback)' : ''}
+                {lastRuntime.cache.enabled
+                  ? ` · cache ${lastRuntime.cache.hits}/${lastRuntime.cache.misses}`
+                  : ''}
+                {` · specialized ${lastRuntime.scheduler.runs} run / ${lastRuntime.scheduler.skips} skip`}
+                {last.result.secondary?.skipReason ? ` · ${last.result.secondary.skipReason}` : ''}
+              </span>
             ) : null}
             {errorText ? (
               <span data-testid="vision-error" className="font-semibold text-amber-200">

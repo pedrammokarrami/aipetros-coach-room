@@ -1,0 +1,165 @@
+name: coach vision 07C real-device runtime
+
+# Mission 07C: real-device runtime and performance optimization. Runs the
+# unchanged Mission 07B fixtures and ground truth through the 07C scheduling,
+# WebGPU/WASM selection, model-cache and OCR-buffer changes, verifies offline
+# loading and WebGPU fallback, and runs the browser-emulated device matrix.
+# Physical devices are reported as NOT TESTED in the report.
+on:
+  push:
+    branches:
+      - 'feat/mission-07c-real-device-runtime'
+    paths:
+      - 'src/**'
+      - 'scripts/coach-vision-07c-runtime.cjs'
+      - 'scripts/coach-vision-07b.cjs'
+      - '.github/workflows/coach-vision-07c-runtime.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-vision-07c-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  runtime:
+    name: real-device runtime, performance and emulated device checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the app
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Unit suite for the Game Coach and runtime policy
+        run: npx tsx --test src/modules/game-coach/*.test.ts
+
+      - name: Fetch the ONNX models and the local runtime vendor files
+        run: |
+          set -euo pipefail
+          dir=public/models/onnx-community/rtdetr_v2_r18vd-ONNX
+          mkdir -p "$dir/onnx"
+          base=https://huggingface.co/onnx-community/rtdetr_v2_r18vd-ONNX/resolve/main
+          curl -fsSL --retry 3 -o "$dir/config.json" "$base/config.json"
+          curl -fsSL --retry 3 -o "$dir/preprocessor_config.json" "$base/preprocessor_config.json"
+          curl -fsSL --retry 3 -o "$dir/onnx/model_quantized.onnx" "$base/onnx/model_quantized.onnx"
+          ys=public/models/Xenova/yolos-tiny
+          mkdir -p "$ys/onnx"
+          ybase=https://huggingface.co/Xenova/yolos-tiny/resolve/main
+          curl -fsSL --retry 3 -o "$ys/config.json" "$ybase/config.json"
+          curl -fsSL --retry 3 -o "$ys/preprocessor_config.json" "$ybase/preprocessor_config.json"
+          curl -fsSL --retry 3 -o "$ys/onnx/model_quantized.onnx" "$ybase/onnx/model_quantized.onnx"
+          vz=public/vendor
+          mkdir -p "$vz"
+          vbase=https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist
+          curl -fsSL --retry 3 -o "$vz/transformers.min.js" "$vbase/transformers.min.js"
+          curl -fsSL --retry 3 -o "$vz/ort-wasm-simd-threaded.jsep.mjs" "$vbase/ort-wasm-simd-threaded.jsep.mjs"
+          curl -fsSL --retry 3 -o "$vz/ort-wasm-simd-threaded.jsep.wasm" "$vbase/ort-wasm-simd-threaded.jsep.wasm"
+          curl -fsSL --retry 3 -o "$vz/transformers.LICENSE.txt" "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/LICENSE" || true
+          curl -fsSL --retry 3 -o "$vz/onnxruntime-web.LICENSE.txt" "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/LICENSE" || true
+          ls -la "$dir" "$ys" "$vz"
+
+      - name: Build the app
+        run: npm run build
+
+      - name: Put the fetched models and vendor runtime next to the built app
+        run: |
+          set -euo pipefail
+          mkdir -p dist/models dist/vendor
+          cp -r public/models/. dist/models/
+          cp -r public/vendor/. dist/vendor/
+          ls -la dist/models/onnx-community/rtdetr_v2_r18vd-ONNX/onnx dist/vendor
+
+      - name: The built bundle carries the runtime markers
+        run: |
+          set -euo pipefail
+          for marker in vision-lab vision-runtime vision-frames-json vision-profile-badge vision-events vision-sports rtdetr-v2-r18vd-int8 yolos-tiny-int8 aipetros-vision-models-v1; do
+            grep -rq "$marker" dist/assets || { echo "the built bundle misses $marker"; exit 1; }
+          done
+          echo 'the built bundle carries the 07C runtime markers'
+
+      - name: Install Playwright browsers (Chromium, Firefox, WebKit)
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium firefox webkit
+
+      - name: Serve the built app
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > preview.log 2>&1 &
+          node -e '
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            (async () => {
+              for (let attempt = 0; attempt < 25; attempt += 1) {
+                try {
+                  const answer = await fetch("http://127.0.0.1:4173/");
+                  const text = await answer.text();
+                  if (answer.ok && text.includes("AIGAMERIA")) {
+                    console.log("the local preview answers");
+                    return;
+                  }
+                } catch {}
+                await sleep(1000);
+              }
+              console.log("the local preview did not answer");
+            })();
+          '
+
+      - name: Generate the vision fixtures and ground truth before any model run
+        run: |
+          set -euo pipefail
+          timeout 300 node scripts/coach-vision-fixtures.cjs
+          mkdir -p vision-report/07b
+          timeout 300 node scripts/coach-vision-07b-fixtures.cjs
+
+      - name: Mission 07C runtime benchmark and device checks
+        id: runtime_07c
+        continue-on-error: true
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/07c && timeout 1800 node scripts/coach-vision-07c-runtime.cjs
+
+      - name: Keep the Mission 07C runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mission-07c-runtime-evidence
+          path: |
+            vision-report/07c
+            vision-report/ground-truth.json
+            vision-report/07b/ground-truth-07b.json
+          if-no-files-found: warn
+
+      - name: Mission 07C gate summary
+        if: always()
+        run: |
+          echo "mission07c-runtime=${{ steps.runtime_07c.outcome }}"
+          node -e '
+            const fs = require("node:fs");
+            const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+            const r = read("vision-report/07c/mission-07c-report.json");
+            if (!r) { console.log("MISSION07C report missing"); process.exit(0); }
+            console.log("MISSION07C checks " + JSON.stringify(r.checks || {}));
+            if (r.pass) {
+              console.log("MISSION07C overall " + JSON.stringify(r.pass.overall));
+              console.log("MISSION07C runtime " + JSON.stringify(r.pass.runtime));
+              console.log("MISSION07C sequences " + JSON.stringify(Object.fromEntries(Object.entries(r.pass.sequences || {}).map(([name, row]) => [name, { det: row.detections, tp: row.truePositives, fp: row.falsePositives, fn: row.falseNegatives, precision: row.strictPrecision, recall: row.recall, tracking: row.trackingAccuracy, dup: row.duplicateTrackRate, tactical: row.tacticalAccuracy, change: row.changeAccuracy, unknown: row.unknownHandling, latencyAvg: row.latencyAvgMs, latencyP95: row.latencyP95Ms, memory: row.memoryMbAvg }]))));
+            }
+            console.log("MISSION07C offline " + JSON.stringify(r.offline && r.offline.checks));
+            console.log("MISSION07C webgpuFallback " + JSON.stringify(r.webgpuFallback && r.webgpuFallback.checks));
+            console.log("MISSION07C devices " + JSON.stringify((r.devices && r.devices.tests || []).map((d) => ({ id: d.id, browser: d.browserName, device: d.device, engine: d.engineVersion, status: d.status, error: d.error, runtime: d.runtime && { backend: d.runtime.backend, fallback: d.runtime.fallback, webgpuAvailable: d.runtime.webgpuAvailable } }))));
+            console.log("MISSION07C physical " + JSON.stringify((r.devices && r.devices.physicalDevices) || []));
+            console.log("MISSION07C problems " + JSON.stringify(r.problems || []));
+            if (r.error) console.log("MISSION07C error " + String(r.error).slice(0, 1500));
+          '
+          test "${{ steps.runtime_07c.outcome }}" = "success"

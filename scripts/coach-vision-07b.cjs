@@ -401,9 +401,13 @@ function scoreFrame(gtFrame, appFrame, metrics, profileExpectation) {
     duplicateTracks: flagged.size,
     latencyMs: lat,
     memoryMb: appFrame.result.memoryMb ?? null,
+    processingMs: appFrame.processingMs ?? null,
+    peakMemoryMb: appFrame.peakMemoryMb ?? null,
+    runtime: appFrame.result.runtime || null,
+    secondary: appFrame.result.secondary || null,
     ocr: (appFrame.ocrLines || []).map((line) => line.text),
     changes: (appFrame.result.changes || []).map((change) => `${change.kind}:${change.subject}`),
-    detections: detections.map(
+    detectionList: detections.map(
       (det) =>
         `${det.className}:${det.cocoClass}:${Math.round(det.confidence * 100)}:${det.verified ? 'v' : '-'}:${det.trackId || '-'}:${det.model}`,
     ),
@@ -916,7 +920,32 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error('07B ERROR', error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error('07B ERROR', error);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  BASE_URL,
+  ROOT,
+  REPORT_ROOT,
+  REPORT_DIR,
+  GENRES,
+  RELIABLE_CONFIDENCE,
+  HIGH_CONFIDENCE,
+  THRESHOLD,
+  GATES,
+  BASELINE_07A,
+  emptyMetrics,
+  scoreFrame,
+  summarize,
+  trackingPairsForGroup,
+  runPass,
+  runPassSequence,
+  runPassAll,
+  buildChecks,
+  runtimeCheck,
+  fallbackCheck,
+};

@@ -21,6 +21,7 @@ import type {
   GenreProfileKey,
   ProfileSelection,
   Rect,
+  RuntimeRead,
   SceneChangeEvent,
   SecondaryModelRead,
   SportsSummary,
@@ -46,6 +47,15 @@ import {
 import { GENRE_PROFILES, profileConfig, selectGenreProfile } from './profiles';
 import { buildTacticalEvents } from './events';
 import { readSportsScene } from './sports';
+import {
+  SECONDARY_MAX_GAP,
+  chooseExecutionBackend,
+  decideSecondaryRun,
+  detectRuntimeCapabilities,
+  type ExecutionBackend,
+  type ExecutionPreference,
+  type RuntimeCapabilities,
+} from './runtime';
 
 export const VISION_MODEL_ID = 'onnx-community/rtdetr_v2_r18vd-ONNX';
 export const VISION_MODEL_LABEL = 'rtdetr-v2-r18vd-int8';
@@ -59,6 +69,9 @@ export const VISION_SCRIPT_URL =
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
 export const VISION_WASM_PATH =
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';
+export const VISION_LOCAL_SCRIPT_URL = '/vendor/transformers.min.js';
+export const VISION_LOCAL_WASM_PATH = '/vendor/';
+export const VISION_MODEL_CACHE_NAME = 'aipetros-vision-models-v1';
 
 export const RELIABLE_CONFIDENCE = 0.55;
 export const HIGH_CONFIDENCE = 0.65;
@@ -619,30 +632,147 @@ interface TransformersModule {
   ) => Promise<DetectorFn>;
 }
 
+interface DetectorLoad {
+  detector: DetectorFn;
+  loadMs: number;
+  backend: ExecutionBackend;
+  requested: ExecutionPreference;
+  fallback: boolean;
+  fallbackError?: string;
+  reason: string;
+}
+
+interface ModelCacheState {
+  enabled: boolean;
+  hits: number;
+  misses: number;
+  stores: number;
+}
+
+const modelCacheState: ModelCacheState = { enabled: false, hits: 0, misses: 0, stores: 0 };
+let fetchWrapped = false;
+let localRuntime = false;
+
+/** Serves local /models and /vendor assets from Cache Storage first. */
+function installModelCache(): void {
+  if (typeof window === 'undefined' || fetchWrapped) return;
+  if (typeof caches === 'undefined') return;
+  const baseFetch = window.fetch.bind(window);
+  const cacheable = (url: string): boolean => {
+    try {
+      const parsed = new URL(url, window.location.href);
+      if (parsed.origin !== window.location.origin) return false;
+      return parsed.pathname.startsWith('/models/') || parsed.pathname.startsWith('/vendor/');
+    } catch {
+      return false;
+    }
+  };
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url =
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const range = input instanceof Request ? input.headers.get('range') : null;
+    if (method !== 'GET' || range || !cacheable(url)) return baseFetch(input, init);
+    try {
+      const key = new URL(url, window.location.href).href;
+      const cache = await caches.open(VISION_MODEL_CACHE_NAME);
+      const hit = await cache.match(key);
+      if (hit) {
+        modelCacheState.hits += 1;
+        return hit.clone();
+      }
+      modelCacheState.misses += 1;
+      const response = await baseFetch(input, init);
+      if (response && response.ok) {
+        try {
+          await cache.put(key, response.clone());
+          modelCacheState.stores += 1;
+        } catch {
+          // A full or private cache is not fatal: the response is still used.
+        }
+      }
+      return response;
+    } catch {
+      return baseFetch(input, init);
+    }
+  }) as typeof window.fetch;
+  fetchWrapped = true;
+  modelCacheState.enabled = true;
+}
+
+export function visionCacheStats(): ModelCacheState {
+  return { ...modelCacheState };
+}
+
+export async function clearVisionModelCache(): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  try {
+    await caches.delete(VISION_MODEL_CACHE_NAME);
+  } catch {
+    // Nothing to clear or the cache API is unavailable.
+  }
+}
+
+async function configureTransformers(module: TransformersModule, local: boolean): Promise<void> {
+  try {
+    const env = module.env as {
+      allowRemoteModels?: boolean;
+      allowLocalModels?: boolean;
+      localModelPath?: string;
+      backends?: { onnx?: { wasm?: { wasmPaths?: string } } };
+    };
+    env.allowLocalModels = true;
+    env.allowRemoteModels = true;
+    env.localModelPath = '/models/';
+    if (env.backends?.onnx?.wasm) {
+      env.backends.onnx.wasm.wasmPaths = local ? VISION_LOCAL_WASM_PATH : VISION_WASM_PATH;
+    }
+  } catch {
+    // Env may be read-only in a future build; defaults still work.
+  }
+}
+
 let importer: Promise<TransformersModule | null> | null = null;
-let detectorPromise: Promise<{ detector: DetectorFn; loadMs: number } | null> | null = null;
+let detectorPromise: Promise<DetectorLoad | null> | null = null;
 let lastError = '';
+let activeExecutionPreference: ExecutionPreference = 'auto';
+let runtimeCapabilitiesPromise: Promise<RuntimeCapabilities> | null = null;
+
+export function setExecutionPreference(preference: ExecutionPreference): void {
+  activeExecutionPreference = preference;
+}
+
+export function getExecutionPreference(): ExecutionPreference {
+  return activeExecutionPreference;
+}
+
+export function detectVisionRuntimeCapabilities(): Promise<RuntimeCapabilities> {
+  if (!runtimeCapabilitiesPromise) runtimeCapabilitiesPromise = detectRuntimeCapabilities();
+  return runtimeCapabilitiesPromise;
+}
 
 async function loadTransformers(): Promise<TransformersModule | null> {
   if (typeof window === 'undefined') return null;
   if (!importer) {
     importer = (async () => {
-      const module = (await import(/* @vite-ignore */ VISION_SCRIPT_URL)) as unknown as TransformersModule;
-      try {
-        const env = module.env as {
-          allowRemoteModels?: boolean;
-          allowLocalModels?: boolean;
-          localModelPath?: string;
-          backends?: { onnx?: { wasm?: { wasmPaths?: string } } };
-        };
-        env.allowLocalModels = true;
-        env.allowRemoteModels = true;
-        env.localModelPath = '/models/';
-        if (env.backends?.onnx?.wasm) env.backends.onnx.wasm.wasmPaths = VISION_WASM_PATH;
-      } catch {
-        // Env may be read-only in a future build; defaults still work.
+      installModelCache();
+      const attempts = [
+        { url: VISION_LOCAL_SCRIPT_URL, local: true },
+        { url: VISION_SCRIPT_URL, local: false },
+      ];
+      let firstError = '';
+      for (const attempt of attempts) {
+        try {
+          const module = (await import(/* @vite-ignore */ attempt.url)) as unknown as TransformersModule;
+          localRuntime = attempt.local;
+          await configureTransformers(module, attempt.local);
+          return module;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!firstError) firstError = message;
+        }
       }
-      return module;
+      throw new Error(firstError || 'transformers.js could not be imported');
     })().catch((error) => {
       lastError = error instanceof Error ? error.message : String(error);
       importer = null;
@@ -652,23 +782,87 @@ async function loadTransformers(): Promise<TransformersModule | null> {
   return importer;
 }
 
+async function detectWithBackend(
+  module: TransformersModule,
+  modelId: string,
+  backend: ExecutionBackend,
+): Promise<DetectorFn> {
+  const timeoutMs = backend === 'webgpu' ? 25_000 : 60_000;
+  return Promise.race([
+    module.pipeline('object-detection', modelId, {
+      dtype: 'q8',
+      device: backend,
+    }),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`the detector load timed out after ${timeoutMs / 1000}s (${backend})`)), timeoutMs),
+    ),
+  ]);
+}
+
+async function recoverOnWasm(modelId: string, cause: string): Promise<DetectorLoad | null> {
+  const module = await loadTransformers();
+  if (!module) return null;
+  const started = performance.now();
+  const detector = await detectWithBackend(module, modelId, 'wasm');
+  return {
+    detector,
+    loadMs: Math.round(performance.now() - started),
+    backend: 'wasm',
+    requested: activeExecutionPreference,
+    fallback: true,
+    fallbackError: cause,
+    reason: 'WebGPU inference failed; recovered with the WASM CPU fallback',
+  };
+}
+
+async function createDetector(modelId: string): Promise<DetectorLoad | null> {
+  const module = await loadTransformers();
+  if (!module) return null;
+  const capabilities = await detectVisionRuntimeCapabilities();
+  const choice = chooseExecutionBackend(activeExecutionPreference, capabilities);
+  const started = performance.now();
+  try {
+    const detector = await detectWithBackend(module, modelId, choice.backend);
+    return {
+      detector,
+      loadMs: Math.round(performance.now() - started),
+      backend: choice.backend,
+      requested: choice.requested,
+      fallback: choice.fallback,
+      reason: choice.reason,
+    };
+  } catch (error) {
+    const firstError = error instanceof Error ? error.message : String(error);
+    if (choice.backend === 'webgpu') {
+      try {
+        const detector = await detectWithBackend(module, modelId, 'wasm');
+        return {
+          detector,
+          loadMs: Math.round(performance.now() - started),
+          backend: 'wasm',
+          requested: choice.requested,
+          fallback: true,
+          fallbackError: firstError,
+          reason: 'WebGPU initialization failed; recovered with the WASM CPU fallback',
+        };
+      } catch (fallbackError) {
+        const message = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+        throw new Error(`${firstError}; WASM fallback also failed: ${message}`);
+      }
+    }
+    throw error;
+  }
+}
+
 /** Loads the detector once per page; returns null and sets lastError on failure. */
-export async function loadVisionDetector(): Promise<{ detector: DetectorFn; loadMs: number } | null> {
+export async function loadVisionDetector(): Promise<DetectorLoad | null> {
   if (detectorPromise) return detectorPromise;
   detectorPromise = (async () => {
-    const module = await loadTransformers();
-    if (!module) return null;
-    const started = performance.now();
     try {
-      const detector = await Promise.race([
-        module.pipeline('object-detection', VISION_MODEL_ID, { dtype: 'q8' }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('the detector load timed out after 60s')), 60_000),
-        ),
-      ]);
-      const loadMs = Math.round(performance.now() - started);
+      const loaded = await createDetector(VISION_MODEL_ID);
+      if (!loaded) return null;
       lastError = '';
-      return { detector, loadMs };
+      return loaded;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
       detectorPromise = null;
@@ -682,29 +876,23 @@ export function visionLastError(): string {
   return lastError;
 }
 
-let secondaryPromise: Promise<{ detector: DetectorFn; loadMs: number } | null> | null = null;
+let secondaryPromise: Promise<DetectorLoad | null> | null = null;
 let secondaryError = '';
+let primaryRuntime: DetectorLoad | null = null;
+let secondaryRuntime: DetectorLoad | null = null;
 
 /** Loads the secondary detector once per page; harmless when unavailable. */
-export async function loadSecondaryDetector(): Promise<{ detector: DetectorFn; loadMs: number } | null> {
+export async function loadSecondaryDetector(): Promise<DetectorLoad | null> {
   if (secondaryPromise) return secondaryPromise;
   secondaryPromise = (async () => {
-    const module = await loadTransformers();
-    if (!module) {
-      secondaryError = lastError || 'transformers.js could not be loaded';
-      return null;
-    }
-    const started = performance.now();
     try {
-      const detector = await Promise.race([
-        module.pipeline('object-detection', SECONDARY_MODEL_ID, { dtype: 'q8' }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('the secondary detector load timed out after 60s')), 60_000),
-        ),
-      ]);
-      const loadMs = Math.round(performance.now() - started);
+      const loaded = await createDetector(SECONDARY_MODEL_ID);
+      if (!loaded) {
+        secondaryError = lastError || 'transformers.js could not be loaded';
+        return null;
+      }
       secondaryError = '';
-      return { detector, loadMs };
+      return loaded;
     } catch (error) {
       secondaryError = error instanceof Error ? error.message : String(error);
       secondaryPromise = null;
@@ -716,6 +904,47 @@ export async function loadSecondaryDetector(): Promise<{ detector: DetectorFn; l
 
 export function secondaryLastError(): string {
   return secondaryError;
+}
+
+interface SchedulerState {
+  lastSecondaryFrame: number;
+  lastProfile: GenreProfileKey | '';
+  runs: number;
+  skips: number;
+  lastAccepted: number;
+  lastSkipReason: string;
+}
+
+const schedulerState: SchedulerState = {
+  lastSecondaryFrame: -1,
+  lastProfile: '',
+  runs: 0,
+  skips: 0,
+  lastAccepted: 0,
+  lastSkipReason: '',
+};
+
+export function resetVisionScheduler(): void {
+  schedulerState.lastSecondaryFrame = -1;
+  schedulerState.lastProfile = '';
+  schedulerState.runs = 0;
+  schedulerState.skips = 0;
+  schedulerState.lastAccepted = 0;
+  schedulerState.lastSkipReason = '';
+}
+
+export function visionSchedulerStats(): {
+  runs: number;
+  skips: number;
+  lastSecondaryFrame: number;
+  lastSkipReason: string;
+} {
+  return {
+    runs: schedulerState.runs,
+    skips: schedulerState.skips,
+    lastSecondaryFrame: schedulerState.lastSecondaryFrame,
+    lastSkipReason: schedulerState.lastSkipReason,
+  };
 }
 
 async function runDetector(
@@ -831,18 +1060,38 @@ export async function readVisualFrame(params: {
     profile: selection,
   };
 
-  const loaded = await loadVisionDetector();
+  let loaded = await loadVisionDetector();
   if (!loaded) {
     return unavailableFrame(base, params.previousTracks || [], lastError || 'the detector could not be loaded', pixels);
   }
+  primaryRuntime = loaded;
   let raw: RawModelDetection[] = [];
   const started = performance.now();
   try {
     raw = await runDetector(loaded.detector, canvas, threshold);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    lastError = message;
-    return unavailableFrame(base, params.previousTracks || [], message, pixels);
+    if (loaded.backend === 'webgpu') {
+      try {
+        const recovered = await recoverOnWasm(VISION_MODEL_ID, message);
+        if (recovered) {
+          loaded = recovered;
+          primaryRuntime = recovered;
+          detectorPromise = Promise.resolve(recovered);
+          raw = await runDetector(recovered.detector, canvas, threshold);
+        } else {
+          lastError = message;
+          return unavailableFrame(base, params.previousTracks || [], message, pixels);
+        }
+      } catch (fallbackError) {
+        const failure = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+        lastError = `${message}; WASM fallback failed: ${failure}`;
+        return unavailableFrame(base, params.previousTracks || [], lastError, pixels);
+      }
+    } else {
+      lastError = message;
+      return unavailableFrame(base, params.previousTracks || [], message, pixels);
+    }
   }
   const latencyMs = Math.round(performance.now() - started);
   const mapped = mapModelDetections(raw, {
@@ -853,6 +1102,18 @@ export async function readVisualFrame(params: {
     pixels,
     classOverrides: profile.detection.classOverrides,
   });
+  const secondaryInfo = (): Pick<
+    SecondaryModelRead,
+    'backend' | 'fallback' | 'fallbackError' | 'loadMs'
+  > =>
+    secondaryRuntime
+      ? {
+          backend: secondaryRuntime.backend,
+          fallback: secondaryRuntime.fallback,
+          fallbackError: secondaryRuntime.fallbackError,
+          loadMs: secondaryRuntime.loadMs,
+        }
+      : {};
   let secondaryRead: SecondaryModelRead = {
     id: SECONDARY_MODEL_ID,
     label: SECONDARY_MODEL_LABEL,
@@ -861,69 +1122,122 @@ export async function readVisualFrame(params: {
     detections: 0,
     accepted: 0,
     rejected: 0,
+    ran: false,
+    scheduled: Boolean(profile.secondary.model && params.secondaryEnabled !== false),
+    ...secondaryInfo(),
   };
   let secondaryDetections: VisionDetection[] = [];
-  if (profile.secondary.model && params.secondaryEnabled !== false) {
-    const loadedSecondary = await loadSecondaryDetector();
-    if (!loadedSecondary) {
+  if (!profile.secondary.model) {
+    secondaryRead.skipReason = 'no specialized detector is configured for this genre profile';
+  } else if (params.secondaryEnabled === false) {
+    secondaryRead.skipReason = 'the visitor turned the specialized detector off';
+  } else {
+    const schedule = decideSecondaryRun({
+      enabled: true,
+      profile: profileKey,
+      frameIndex,
+      sceneChange: base.sceneChange,
+      detections: mapped,
+      tracks: params.previousTracks || [],
+      lastSecondaryFrame: schedulerState.lastSecondaryFrame,
+      lastProfile: schedulerState.lastProfile,
+      expectedClasses: profile.secondary.classes,
+      reliableConfidence: config.reliableConfidence,
+      maxGap: SECONDARY_MAX_GAP,
+    });
+    if (!schedule.run) {
+      schedulerState.skips += 1;
+      schedulerState.lastSkipReason = schedule.reason;
+      const skippedStatus = secondaryRuntime
+        ? 'ready'
+        : secondaryError
+          ? 'unavailable'
+          : 'disabled';
       secondaryRead = {
         ...secondaryRead,
-        status: 'unavailable',
-        error: secondaryLastError() || 'the secondary detector could not be loaded',
+        status: skippedStatus,
+        error:
+          skippedStatus === 'unavailable'
+            ? secondaryError || 'the secondary detector could not be loaded'
+            : undefined,
+        latencyMs: 0,
+        scheduled: false,
+        skipReason: schedule.reason,
       };
     } else {
-      const secondaryStarted = performance.now();
-      try {
-        const secondaryRaw = await runDetector(
-          loadedSecondary.detector,
-          canvas,
-          profile.detection.threshold,
-        );
-        const secondaryLatency = Math.round(performance.now() - secondaryStarted);
-        const mappedSecondary = mapModelDetections(secondaryRaw, {
-          frameIndex,
-          timestamp,
-          width,
-          height,
-          pixels,
-          classOverrides: profile.detection.classOverrides,
-        });
-        const wanted = profile.secondary.classes.map((entry) => entry.toLowerCase());
-        // A neutral person from the secondary model (no ring colour) is a
-        // low-confidence duplicate of the primary detector; keep the variants
-        // that carry a game class (for Sports the ball/objective and the
-        // ring-classified players/teammates) and let NMS remove duplicates.
-        const accepted = mappedSecondary.filter(
-          (detection) =>
-            wanted.includes(String(detection.cocoClass || '').toLowerCase()) &&
-            detection.className !== 'person',
-        );
-        secondaryDetections = accepted.map((detection) => ({
-          ...detection,
-          model: SECONDARY_MODEL_LABEL,
-        }));
-        secondaryRead = {
-          id: SECONDARY_MODEL_ID,
-          label: SECONDARY_MODEL_LABEL,
-          license: SECONDARY_MODEL_LICENSE,
-          status: 'ready',
-          loadMs: loadedSecondary.loadMs,
-          latencyMs: secondaryLatency,
-          detections: mappedSecondary.length,
-          accepted: accepted.length,
-          rejected: mappedSecondary.length - accepted.length,
-        };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+      schedulerState.lastSecondaryFrame = frameIndex;
+      schedulerState.runs += 1;
+      const loadedSecondary = await loadSecondaryDetector();
+      if (!loadedSecondary) {
+        schedulerState.lastAccepted = 0;
         secondaryRead = {
           ...secondaryRead,
           status: 'unavailable',
-          error: message,
-          latencyMs: Math.round(performance.now() - secondaryStarted),
+          error: secondaryLastError() || 'the secondary detector could not be loaded',
+          scheduled: true,
+          skipReason: 'the specialized detector could not be loaded; primary detections remain in use',
         };
+      } else {
+        secondaryRuntime = loadedSecondary;
+        const secondaryStarted = performance.now();
+        try {
+          const secondaryRaw = await runDetector(
+            loadedSecondary.detector,
+            canvas,
+            profile.detection.threshold,
+          );
+          const secondaryLatency = Math.round(performance.now() - secondaryStarted);
+          const mappedSecondary = mapModelDetections(secondaryRaw, {
+            frameIndex,
+            timestamp,
+            width,
+            height,
+            pixels,
+            classOverrides: profile.detection.classOverrides,
+          });
+          const wanted = profile.secondary.classes.map((entry) => entry.toLowerCase());
+          // A neutral person from the secondary model (no ring colour) is a
+          // low-confidence duplicate of the primary detector; keep the variants
+          // that carry a game class (for Sports the ball/objective and the
+          // ring-classified players/teammates) and let NMS remove duplicates.
+          const accepted = mappedSecondary.filter(
+            (detection) =>
+              wanted.includes(String(detection.cocoClass || '').toLowerCase()) &&
+              detection.className !== 'person',
+          );
+          secondaryDetections = accepted.map((detection) => ({
+            ...detection,
+            model: SECONDARY_MODEL_LABEL,
+          }));
+          schedulerState.lastAccepted = accepted.length;
+          secondaryRead = {
+            id: SECONDARY_MODEL_ID,
+            label: SECONDARY_MODEL_LABEL,
+            license: SECONDARY_MODEL_LICENSE,
+            status: 'ready',
+            ...secondaryInfo(),
+            latencyMs: secondaryLatency,
+            detections: mappedSecondary.length,
+            accepted: accepted.length,
+            rejected: mappedSecondary.length - accepted.length,
+            ran: true,
+            scheduled: true,
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          secondaryRead = {
+            ...secondaryRead,
+            status: 'unavailable',
+            error: message,
+            latencyMs: Math.round(performance.now() - secondaryStarted),
+            ran: true,
+            scheduled: true,
+          };
+        }
       }
     }
   }
+  schedulerState.lastProfile = profileKey;
   const allMapped = [...mapped, ...secondaryDetections];
   const nms = nonMaxSuppression(allMapped, {
     iouThreshold: profile.detection.nmsIou,
@@ -979,6 +1293,27 @@ export async function readVisualFrame(params: {
   });
   const totalLatencyMs = latencyMs + (secondaryRead.latencyMs || 0);
   const finalMemory = readMemory();
+  const capabilities = await detectVisionRuntimeCapabilities();
+  const runtime: RuntimeRead = {
+    backend: loaded.backend,
+    requested: loaded.requested,
+    fallback: loaded.fallback,
+    reason: loaded.reason,
+    fallbackError: loaded.fallbackError,
+    webgpuAvailable: capabilities.webgpu,
+    wasmAvailable: capabilities.wasm,
+    threads: capabilities.threads,
+    scheduler: {
+      runs: schedulerState.runs,
+      skips: schedulerState.skips,
+      lastSecondaryFrame: schedulerState.lastSecondaryFrame,
+      lastSkipReason: schedulerState.lastSkipReason,
+    },
+    cache: {
+      ...visionCacheStats(),
+      localRuntime,
+    },
+  };
   return {
     pixels,
     result: {
@@ -996,6 +1331,7 @@ export async function readVisualFrame(params: {
       secondary: secondaryRead,
       events,
       sports,
+      runtime,
     },
   };
 }

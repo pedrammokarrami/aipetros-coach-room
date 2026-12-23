@@ -198,12 +198,22 @@ function timed(ms: number): Promise<null> {
   });
 }
 
+const ocrBuffers: {
+  canvas: HTMLCanvasElement | null;
+  ctx: CanvasRenderingContext2D | null;
+  imageData: ImageData | null;
+  width: number;
+  height: number;
+} = { canvas: null, ctx: null, imageData: null, width: 0, height: 0 };
+
 /**
  * Tesseract's own binarisation can drop coloured HUD text (a green goal line
  * on a dark background falls below the threshold set by a white title). This
  * makes a copy with bright text black and the dark HUD background white, so
  * every HUD colour reaches the OCR at full contrast. The layout, sizes and
  * therefore the boxes are unchanged; the original canvas is not modified.
+ * The copy canvas and its ImageData are reused across frames (Mission 07C)
+ * so a per-frame canvas allocation is avoided.
  */
 function prepareForOcr(canvas: HTMLCanvasElement): HTMLCanvasElement {
   try {
@@ -213,13 +223,26 @@ function prepareForOcr(canvas: HTMLCanvasElement): HTMLCanvasElement {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return canvas;
     const image = ctx.getImageData(0, 0, width, height);
-    const copy = document.createElement('canvas');
-    copy.width = width;
-    copy.height = height;
-    const target = copy.getContext('2d');
-    if (!target) return canvas;
-    const out = target.createImageData(width, height);
     const data = image.data;
+    if (
+      !ocrBuffers.canvas ||
+      !ocrBuffers.ctx ||
+      !ocrBuffers.imageData ||
+      ocrBuffers.width !== width ||
+      ocrBuffers.height !== height
+    ) {
+      const copy = document.createElement('canvas');
+      copy.width = width;
+      copy.height = height;
+      const target = copy.getContext('2d');
+      if (!target) return canvas;
+      ocrBuffers.canvas = copy;
+      ocrBuffers.ctx = target;
+      ocrBuffers.imageData = target.createImageData(width, height);
+      ocrBuffers.width = width;
+      ocrBuffers.height = height;
+    }
+    const out = ocrBuffers.imageData;
     const result = out.data;
     for (let i = 0; i + 3 < data.length; i += 4) {
       const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
@@ -229,11 +252,19 @@ function prepareForOcr(canvas: HTMLCanvasElement): HTMLCanvasElement {
       result[i + 2] = value;
       result[i + 3] = 255;
     }
-    target.putImageData(out, 0, 0);
-    return copy;
+    ocrBuffers.ctx.putImageData(out, 0, 0);
+    return ocrBuffers.canvas;
   } catch {
     return canvas;
   }
+}
+
+export function resetOcrBuffers(): void {
+  ocrBuffers.canvas = null;
+  ocrBuffers.ctx = null;
+  ocrBuffers.imageData = null;
+  ocrBuffers.width = 0;
+  ocrBuffers.height = 0;
 }
 
 async function tesseractOcr(

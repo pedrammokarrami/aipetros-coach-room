@@ -327,6 +327,39 @@ export interface SecondaryModelRead {
   detections: number;
   accepted: number;
   rejected: number;
+  /** Whether the secondary detector actually ran on this frame (Mission 07C). */
+  ran?: boolean;
+  /** Whether the scheduler requested the secondary detector for this frame. */
+  scheduled?: boolean;
+  /** Why the scheduler skipped the secondary detector on this frame. */
+  skipReason?: string;
+  backend?: 'webgpu' | 'wasm';
+  fallback?: boolean;
+  fallbackError?: string;
+}
+
+export interface RuntimeRead {
+  backend: 'webgpu' | 'wasm';
+  requested: 'auto' | 'webgpu' | 'wasm';
+  fallback: boolean;
+  reason: string;
+  fallbackError?: string;
+  webgpuAvailable: boolean;
+  wasmAvailable: boolean;
+  threads: boolean;
+  scheduler: {
+    runs: number;
+    skips: number;
+    lastSecondaryFrame: number;
+    lastSkipReason: string;
+  };
+  cache: {
+    enabled: boolean;
+    hits: number;
+    misses: number;
+    stores: number;
+    localRuntime?: boolean;
+  };
 }
 
 export interface VisionFrameResult {
@@ -351,6 +384,7 @@ export interface VisionFrameResult {
   events?: TacticalEvent[];
   sports?: SportsSummary;
   secondary?: SecondaryModelRead;
+  runtime?: RuntimeRead;
 }
 
 export interface StateConflict {
@@ -378,6 +412,7 @@ export interface VisionSummary {
   events?: TacticalEvent[];
   sports?: SportsSummary;
   secondary?: SecondaryModelRead;
+  runtime?: RuntimeRead;
 }
 
 export interface VisionInputFrame {
