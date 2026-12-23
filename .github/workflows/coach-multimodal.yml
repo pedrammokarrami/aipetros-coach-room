@@ -163,7 +163,7 @@ jobs:
           MULTIMODAL_BASE_URL: https://integrate.api.nvidia.com/v1
           MULTIMODAL_MODEL: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
           COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
-          MULTIMODAL_TIMEOUT_MS: '120000'
+          MULTIMODAL_TIMEOUT_MS: '60000'
         run: timeout 300 npx tsx scripts/coach-multimodal-e2e.ts
 
       - name: Note when no real provider credential is configured
