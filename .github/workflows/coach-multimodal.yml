@@ -108,35 +108,31 @@ jobs:
           python3 - <<'PY'
           import base64, json
           b = base64.b64encode(open('/tmp/probe.jpg', 'rb').read()).decode()
-          print('image bytes', len(b))
-          cases = [
-              ('omni', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', {'chat_template_kwargs': {'enable_thinking': False}, 'top_k': 1}),
-              ('supervl', 'nvidia/nemotron-3.5-super-vl-120b-a12b', {}),
-              ('inkling', 'thinkingmachines/inkling-2-mini', {}),
-              ('qwen', 'qwen/qwen4-35b-a3b', {}),
-          ]
-          for name, model, extra in cases:
+          content = 'What is in this image? Reply as JSON {"description":"..."} <img src="data:image/jpeg;base64,' + b + '" />'
+          for name, model in [
+              ('llama11b', 'meta/llama-3.2-11b-vision-instruct'),
+              ('llama90b', 'meta/llama-3.2-90b-vision-instruct'),
+              ('phi35', 'microsoft/phi-3.5-vision-instruct'),
+              ('nemotronvl', 'nvidia/llama-3.1-nemotron-nano-vl-8b-v1'),
+          ]:
               payload = {
                   'model': model,
-                  'messages': [{'role': 'user', 'content': [
-                      {'type': 'text', 'text': 'What is in this image? Reply as JSON {"description":"..."}'},
-                      {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + b}},
-                  ]}],
+                  'messages': [{'role': 'user', 'content': content}],
                   'max_tokens': 64,
                   'temperature': 0.2,
                   'stream': False,
-                  **extra,
               }
-              open('/tmp/case_' + name + '.json', 'w').write(json.dumps(payload))
+              open('/tmp/legacy_' + name + '.json', 'w').write(json.dumps(payload))
           PY
-          for f in /tmp/case_*.json; do
+          for f in /tmp/legacy_*.json; do
             echo "--- $f ---"
-            curl -sS --max-time 45 -w '\nHTTP %{http_code} in %{time_total}s\n' \
-              https://integrate.api.nvidia.com/v1/chat/completions \
+            curl -sS --max-time 30 -w '\nHTTP %{http_code} in %{time_total}s\n' \
+              https://ai.api.nvidia.com/v1/vlm/meta/llama-3.2-11b-vision-instruct \
               -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
               -H 'Content-Type: application/json' -H 'Accept: application/json' \
               -d @"$f" | head -c 900
             echo
+            break
           done
 
       - name: Real multimodal end-to-end (fixture images + real video)
