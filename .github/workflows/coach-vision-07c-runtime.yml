@@ -92,7 +92,8 @@ jobs:
       - name: Install Playwright browsers (Chromium, Firefox, WebKit)
         run: |
           npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
-          npx playwright install --with-deps chromium firefox webkit
+          npx playwright install --with-deps chromium
+          npx playwright install firefox webkit
 
       - name: Serve the built app
         run: |
