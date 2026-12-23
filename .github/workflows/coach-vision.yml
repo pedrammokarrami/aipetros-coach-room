@@ -15,6 +15,7 @@ on:
       - 'feat/visual-game-understanding'
       - 'feat/visual-understanding'
       - 'feat/mission-07a-detection-reliability'
+      - 'feat/mission-07b-game-aware-vision'
     paths:
       - 'src/**'
       - 'fixtures/vision/**'
@@ -61,7 +62,13 @@ jobs:
           curl -fsSL --retry 3 -o "$dir/config.json" "$base/config.json"
           curl -fsSL --retry 3 -o "$dir/preprocessor_config.json" "$base/preprocessor_config.json"
           curl -fsSL --retry 3 -o "$dir/onnx/model_quantized.onnx" "$base/onnx/model_quantized.onnx"
-          ls -la "$dir" "$dir/onnx"
+          ys=public/models/Xenova/yolos-tiny
+          mkdir -p "$ys/onnx"
+          ybase=https://huggingface.co/Xenova/yolos-tiny/resolve/main
+          curl -fsSL --retry 3 -o "$ys/config.json" "$ybase/config.json"
+          curl -fsSL --retry 3 -o "$ys/preprocessor_config.json" "$ybase/preprocessor_config.json"
+          curl -fsSL --retry 3 -o "$ys/onnx/model_quantized.onnx" "$ybase/onnx/model_quantized.onnx"
+          ls -la "$dir" "$dir/onnx" "$ys" "$ys/onnx"
 
       - name: Build the app
         run: npm run build
@@ -121,6 +128,12 @@ jobs:
 
       - name: Generate the vision fixtures and the ground truth before any model run
         run: timeout 300 node scripts/coach-vision-fixtures.cjs
+
+      - name: Mission 07B diagnostic probe (sports frames, current pipeline and candidate models)
+        continue-on-error: true
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/probe-07b && timeout 600 node scripts/coach-vision-07b-probe.cjs
 
       - name: Visual intelligence benchmark against the independent ground truth
         id: benchmark
