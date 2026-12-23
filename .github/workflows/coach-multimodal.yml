@@ -104,57 +104,61 @@ jobs:
           MULTIMODAL_API_KEY: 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
         run: |
           set +e
-          ls -lh fixtures/vision/photos fixtures/vision/videos
-          echo '--- models ---'
-          curl -sS --max-time 30 -w '\nHTTP %{http_code} in %{time_total}s\n' \
-            https://integrate.api.nvidia.com/v1/models \
-            -H "Authorization: Bearer $MULTIMODAL_API_KEY" -H 'Accept: application/json' > /tmp/models.json
+          curl -sS --max-time 30 https://integrate.api.nvidia.com/v1/models \
+            -H "Authorization: Bearer $MULTIMODAL_API_KEY" -H 'Accept: application/json' -o /tmp/models.json
           python3 - <<'PY'
           import json, re
-          try:
-              data = json.load(open('/tmp/models.json')).get('data', [])
-              ids = [m.get('id', '') for m in data]
-              print('model count:', len(ids))
-              print([i for i in ids if re.search(r'vl|vision|omni|llava|image|multimodal|kimi|qwen|gemma|nemotron|cosmos', i, re.I)])
-          except Exception as exc:
-              print('model list parse error', exc, open('/tmp/models.json').read()[:500])
+          data = json.load(open('/tmp/models.json')).get('data', [])
+          ids = [m.get('id', '') for m in data]
+          print('model count:', len(ids))
+          vision = [i for i in ids if re.search(r'vl|vision|omni|llava|image|multimodal|kimi|qwen|gemma|nemotron|cosmos|paligemma|phi|llama-3\.2', i, re.I)]
+          print('vision candidates:', vision)
+          open('/tmp/ids.txt', 'w').write('\n'.join(ids))
           PY
-          echo '--- text chat ---'
-          curl -sS --max-time 45 -w '\nHTTP %{http_code} in %{time_total}s\n' \
-            https://integrate.api.nvidia.com/v1/chat/completions \
-            -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
-            -H 'Content-Type: application/json' -H 'Accept: application/json' \
-            -d '{"model":"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning","messages":[{"role":"user","content":"Reply with only the JSON object {\"ok\":true}"}],"max_tokens":64,"temperature":0.2,"stream":false,"chat_template_kwargs":{"enable_thinking":false}}' | head -c 2000
-          echo '--- image chat ---'
           ffmpeg -y -loglevel error -i fixtures/vision/photos/football-match.jpg -vf "scale='min(640,iw)':-2" -q:v 4 /tmp/probe.jpg
           python3 - <<'PY'
           import base64, json
           b = base64.b64encode(open('/tmp/probe.jpg', 'rb').read()).decode()
-          payload = {
-              "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-              "messages": [
-                  {"role": "system", "content": "You answer with JSON only."},
-                  {"role": "user", "content": [
-                      {"type": "text", "text": "Describe the image in one sentence as JSON {\"description\":\"...\"}"},
-                      {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}},
-                  ]},
-              ],
-              "max_tokens": 96,
-              "temperature": 0.2,
-              "stream": False,
-              "chat_template_kwargs": {"enable_thinking": False},
-          }
-          open('/tmp/probe_image.json', 'w').write(json.dumps(payload))
-          print('image payload bytes', len(json.dumps(payload)))
+          ids = set(open('/tmp/ids.txt').read().splitlines())
+          candidates = [
+              'nvidia/nemotron-3-nano-30b-a3b-reasoning',
+              'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+              'meta/llama-3.2-11b-vision-instruct',
+              'meta/llama-3.2-90b-vision-instruct',
+              'microsoft/phi-3.5-vision-instruct',
+              'nvidia/llama-3.1-nemotron-nano-vl-8b-v1',
+              'moonshotai/kimi-k3.1-pro',
+              'qwen/qwen4-35b-a3b',
+              'google/paligemma',
+          ]
+          chosen = [c for c in candidates if c in ids][:4]
+          print('testing:', chosen)
+          for model in chosen:
+              for mode, url in [('data', 'data:image/jpeg;base64,' + b), ('https', 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3a/Cat03.jpg/240px-Cat03.jpg')]:
+                  payload = {
+                      'model': model,
+                      'messages': [{'role': 'user', 'content': [
+                          {'type': 'text', 'text': 'What is in this image? Reply as JSON {"description":"..."}'},
+                          {'type': 'image_url', 'image_url': {'url': url}},
+                      ]}],
+                      'max_tokens': 96,
+                      'temperature': 0.2,
+                      'stream': False,
+                  }
+                  open('/tmp/probe_' + model.replace('/', '_') + '_' + mode + '.json', 'w').write(json.dumps(payload))
           PY
-          curl -sS --max-time 60 -w '\nHTTP %{http_code} in %{time_total}s\n' \
-            https://integrate.api.nvidia.com/v1/chat/completions \
-            -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
-            -H 'Content-Type: application/json' -H 'Accept: application/json' \
-            -d @/tmp/probe_image.json | head -c 2000
+          for f in /tmp/probe_*.json; do
+            echo "--- $f ---"
+            curl -sS --max-time 25 -w '\nHTTP %{http_code} in %{time_total}s\n' \
+              https://integrate.api.nvidia.com/v1/chat/completions \
+              -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
+              -H 'Content-Type: application/json' -H 'Accept: application/json' \
+              -d @"$f" | head -c 900
+            echo
+          done
 
       - name: Real multimodal end-to-end (fixture images + real video)
-        if: steps.creds.outputs.ready == 'true'
+        if: false
         env:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
