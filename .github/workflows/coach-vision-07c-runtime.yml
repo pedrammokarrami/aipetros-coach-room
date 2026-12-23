@@ -132,7 +132,9 @@ jobs:
 
       - name: Use the Mission 07B Playwright/Chromium version for the accuracy benchmark
         run: |
+          rm -rf node_modules/@playwright node_modules/playwright node_modules/playwright-core
           npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          node -e 'console.log("runtime Playwright " + require("@playwright/test/package.json").version)'
           npx playwright install --with-deps chromium
 
       - name: Mission 07C runtime benchmark
@@ -174,5 +176,6 @@ jobs:
             console.log("MISSION07C physical " + JSON.stringify((r.devices && r.devices.physicalDevices) || []));
             console.log("MISSION07C problems " + JSON.stringify(r.problems || []));
             if (r.error) console.log("MISSION07C error " + String(r.error).slice(0, 1500));
+            console.log("MISSION07C versions " + JSON.stringify({ chromium: r.browserVersion, playwright: r.playwrightVersion }));
           '
           test "${{ steps.runtime_07c.outcome }}" = "success"

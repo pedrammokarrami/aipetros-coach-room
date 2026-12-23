@@ -724,6 +724,13 @@ async function main() {
   };
   const browser = await chromium.launch();
   try {
+    report.browserVersion = String(browser.version ? browser.version() : '');
+    try {
+      report.playwrightVersion = require('@playwright/test/package.json').version;
+    } catch {
+      report.playwrightVersion = '';
+    }
+    log(`07C BROWSER chromium=${report.browserVersion} playwright=${report.playwrightVersion}`);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.on('pageerror', (error) => report.problems.push(`pageerror: ${error.message}`));
