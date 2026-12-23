@@ -26,8 +26,16 @@ import type {
   VisionTrack,
 } from './types';
 import {
+  REGION_DIFF_OCCLUDED,
+  SCENE_CHANGE_DIFF,
+  TRACK_CENTER_MAX,
+  TRACK_IOU_MIN,
+  TRACK_MAX_MISSED,
+  TRACK_MOVE_MIN,
   applyFrameTracking as applyTracking,
   frameDifference as frameDiffRgba,
+  intersectionOverMin,
+  rectIou,
   regionDifference as regionDiffRgba,
 } from './tracking';
 
@@ -44,6 +52,87 @@ export const RELIABLE_CONFIDENCE = 0.55;
 export const HIGH_CONFIDENCE = 0.65;
 export const MARKER_RELIABLE = 0.6;
 export const DEFAULT_THRESHOLD = 0.35;
+export const NMS_IOU = 0.45;
+export const NMS_CONTAINMENT = 0.6;
+export const CONFIRM_FRAMES = 2;
+
+/** Configurable thresholds for the vision pipeline (Mission 07A). */
+export interface VisionConfig {
+  threshold: number;
+  reliableConfidence: number;
+  highConfidence: number;
+  markerReliable: number;
+  nmsIou: number;
+  nmsContainment: number;
+  confirmFrames: number;
+  trackIouMin: number;
+  trackCenterMax: number;
+  trackMoveMin: number;
+  regionDiffOccluded: number;
+  sceneChangeDiff: number;
+  maxMissed: number;
+}
+
+export const DEFAULT_VISION_CONFIG: VisionConfig = {
+  threshold: DEFAULT_THRESHOLD,
+  reliableConfidence: RELIABLE_CONFIDENCE,
+  highConfidence: HIGH_CONFIDENCE,
+  markerReliable: MARKER_RELIABLE,
+  nmsIou: NMS_IOU,
+  nmsContainment: NMS_CONTAINMENT,
+  confirmFrames: CONFIRM_FRAMES,
+  trackIouMin: TRACK_IOU_MIN,
+  trackCenterMax: TRACK_CENTER_MAX,
+  trackMoveMin: TRACK_MOVE_MIN,
+  regionDiffOccluded: REGION_DIFF_OCCLUDED,
+  sceneChangeDiff: SCENE_CHANGE_DIFF,
+  maxMissed: TRACK_MAX_MISSED,
+};
+
+const UNIT_KEYS: Array<keyof VisionConfig> = [
+  'threshold',
+  'reliableConfidence',
+  'highConfidence',
+  'markerReliable',
+  'nmsIou',
+  'nmsContainment',
+  'trackIouMin',
+  'trackCenterMax',
+  'trackMoveMin',
+  'regionDiffOccluded',
+  'sceneChangeDiff',
+];
+
+let activeConfig: VisionConfig = { ...DEFAULT_VISION_CONFIG };
+
+function mergeConfig(base: VisionConfig, partial?: Partial<VisionConfig>): VisionConfig {
+  const merged: VisionConfig = { ...base };
+  if (!partial) return merged;
+  for (const key of Object.keys(merged) as Array<keyof VisionConfig>) {
+    const raw = partial[key];
+    if (raw === undefined || raw === null) continue;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) continue;
+    if (UNIT_KEYS.includes(key)) merged[key] = Math.max(0, Math.min(1, value));
+    else merged[key] = Math.max(1, Math.min(20, Math.round(value)));
+  }
+  return merged;
+}
+
+/** Sets the active thresholds (clamped) and returns the whole config. */
+export function setVisionConfig(partial: Partial<VisionConfig>): VisionConfig {
+  activeConfig = mergeConfig(activeConfig, partial);
+  return { ...activeConfig };
+}
+
+export function getVisionConfig(): VisionConfig {
+  return { ...activeConfig };
+}
+
+export function resetVisionConfig(): VisionConfig {
+  activeConfig = { ...DEFAULT_VISION_CONFIG };
+  return { ...activeConfig };
+}
 
 export type MarkerName =
   | 'player'
@@ -243,16 +332,67 @@ export function mapModelDetections(
   return out;
 }
 
+function nmsRank(detection: VisionDetection): number {
+  return detection.confidence + (detection.verified ? 0.25 : 0);
+}
+
+export interface NmsOptions {
+  iouThreshold?: number;
+  containmentThreshold?: number;
+}
+
+export interface NmsResult {
+  kept: VisionDetection[];
+  removed: VisionDetection[];
+}
+
+/**
+ * Non-Maximum Suppression over overlapping regions. A lower-ranked
+ * detection (lower confidence; a ring-verified detection ranks above an
+ * unverified one) is removed when it overlaps a kept detection by IoU or
+ * when one box sits inside the other (intersection over the smaller area).
+ * Class-agnostic on purpose: the same object must not survive twice under
+ * two COCO classes or twice under one. Thresholds are configurable; a
+ * threshold of 1 disables that criterion.
+ */
+export function nonMaxSuppression(
+  detections: VisionDetection[],
+  options: NmsOptions = {},
+): NmsResult {
+  const config = getVisionConfig();
+  const iouThreshold = options.iouThreshold ?? config.nmsIou;
+  const containmentThreshold = options.containmentThreshold ?? config.nmsContainment;
+  const order = detections
+    .map((detection, index) => ({ detection, index }))
+    .sort((a, b) => nmsRank(b.detection) - nmsRank(a.detection) || a.index - b.index);
+  const kept: VisionDetection[] = [];
+  const removed: VisionDetection[] = [];
+  for (const entry of order) {
+    const box = entry.detection.box;
+    const suppressed = kept.some(
+      (other) =>
+        rectIou(other.box, box) >= iouThreshold ||
+        intersectionOverMin(other.box, box) >= containmentThreshold,
+    );
+    if (suppressed) removed.push(entry.detection);
+    else kept.push(entry.detection);
+  }
+  return { kept, removed };
+}
+
 /**
  * Whether one detection is strong enough to drive a decision. A single
  * low-confidence detection is a candidate only; a high-confidence or
- * corroborated detection can be used.
+ * corroborated detection can be used. A detection that is not yet confirmed
+ * over frames (confirmed === false) is a candidate too.
  */
 export function isReliableDetection(detection: VisionDetection): boolean {
-  if (detection.confidence < RELIABLE_CONFIDENCE) return false;
+  const config = activeConfig;
+  if (detection.confirmed === false) return false;
+  if (detection.confidence < config.reliableConfidence) return false;
   if (detection.visibility === 'unknown') return false;
   if (detection.className === 'person' || detection.className === 'interactive-object') return false;
-  return detection.verified || detection.confidence >= HIGH_CONFIDENCE;
+  return detection.verified || detection.confidence >= config.highConfidence;
 }
 
 /** State fields derived from the visual summary, with source and confidence. */
@@ -267,7 +407,8 @@ export function visionStateFields(params: {
   const { status, detections, tracks, changes, timestamp, model } = params;
   if (status !== 'ready') return [];
   const fields: GameStateField[] = [];
-  const reliable = detections.filter(isReliableDetection);
+  const present = detections.filter((detection) => detection.confirmed !== false);
+  const reliable = present.filter(isReliableDetection);
   const push = (
     key: GameStateField['key'],
     value: string,
@@ -286,8 +427,9 @@ export function visionStateFields(params: {
       verified,
     });
   };
-  const byClass = (className: VisionClass) => detections.filter((d) => d.className === className);
+  const byClass = (className: VisionClass) => present.filter((d) => d.className === className);
   const reliableOf = (className: VisionClass) => reliable.filter((d) => d.className === className);
+  void reliableOf;
   const bestConfidence = (list: VisionDetection[]) =>
     list.length ? Math.max(...list.map((d) => d.confidence)) : 0;
   const trackVerified = (list: VisionDetection[]) =>
@@ -365,7 +507,10 @@ export function visionStateFields(params: {
       trackVerified(environment),
     );
   }
-  const moved = tracks.filter((track) => track.displacement >= 0.04 && track.seenFrames >= 2);
+  const moved = tracks.filter(
+    (track) =>
+      track.confirmed !== false && track.displacement >= 0.04 && track.seenFrames >= 2,
+  );
   if (moved.length) {
     push(
       'tracking',
@@ -488,12 +633,14 @@ export async function readVisualFrame(params: {
   frameIndex: number;
   timestamp: string;
   threshold?: number;
+  config?: Partial<VisionConfig>;
   previousTracks?: VisionTrack[];
   previousPixels?: Uint8ClampedArray | null;
   previousWidth?: number;
   previousHeight?: number;
 }): Promise<VisualFrameRead> {
   const { canvas, frameIndex, timestamp } = params;
+  const config = mergeConfig(activeConfig, params.config);
   const width = canvas.width;
   const height = canvas.height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null;
@@ -501,7 +648,7 @@ export async function readVisualFrame(params: {
   const pixels = imageData ? imageData.data : null;
   const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
   const memoryMb = memory ? Number((memory.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
-  const threshold = params.threshold ?? DEFAULT_THRESHOLD;
+  const threshold = params.threshold ?? config.threshold;
 
   const previousPixels = params.previousPixels || null;
   const sameSize =
@@ -524,7 +671,7 @@ export async function readVisualFrame(params: {
     model: VISION_MODEL_LABEL,
     modelLicense: VISION_MODEL_LICENSE,
     frameDiff: Number(frameDiff.toFixed(4)),
-    sceneChange: frameIndex > 0 && frameDiff >= 0.22,
+    sceneChange: frameIndex > 0 && frameDiff >= config.sceneChangeDiff,
     memoryMb,
   };
 
@@ -562,13 +709,21 @@ export async function readVisualFrame(params: {
     return unavailableFrame(base, params.previousTracks || [], message, pixels);
   }
   const latencyMs = Math.round(performance.now() - started);
-  const detections = mapModelDetections(raw, {
+  const mapped = mapModelDetections(raw, {
     frameIndex,
     timestamp,
     width,
     height,
     pixels,
   });
+  const nms = nonMaxSuppression(mapped, {
+    iouThreshold: config.nmsIou,
+    containmentThreshold: config.nmsContainment,
+  });
+  const detections = nms.kept.map((detection, index) => ({
+    ...detection,
+    id: `det-${frameIndex}-${index + 1}`,
+  }));
   const update = applyTracking({
     previousTracks: params.previousTracks || [],
     detections,
@@ -576,6 +731,15 @@ export async function readVisualFrame(params: {
     timestamp,
     frameDiff: base.frameDiff,
     regionDiff,
+    trackIouMin: config.trackIouMin,
+    trackCenterMax: config.trackCenterMax,
+    trackMoveMin: config.trackMoveMin,
+    regionDiffOccluded: config.regionDiffOccluded,
+    maxMissed: config.maxMissed,
+    confirmFrames: config.confirmFrames,
+    duplicateIouMin: config.nmsIou,
+    duplicateContainment: config.nmsContainment,
+    sceneChangeThreshold: config.sceneChangeDiff,
   });
   return {
     pixels,
@@ -584,6 +748,8 @@ export async function readVisualFrame(params: {
       status: 'ready',
       latencyMs,
       loadMs: loaded.loadMs,
+      rawCount: mapped.length,
+      suppressedCount: nms.removed.length,
       detections,
       tracks: update.tracks,
       changes: update.changes,

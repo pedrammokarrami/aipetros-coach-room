@@ -211,6 +211,8 @@ export interface VisionDetection {
   /** Confirmed by a second signal (marker cue or persistence across frames). */
   verified: boolean;
   marker?: string;
+  /** Multi-frame confirmation: false when the detection is still tentative. */
+  confirmed?: boolean;
 }
 
 export interface VisionTrackFrame {
@@ -232,6 +234,8 @@ export interface VisionTrack {
   continuity: number;
   displacement: number;
   movement: { dx: number; dy: number; speed: number } | null;
+  /** Multi-frame confirmation: false while the track is still tentative. */
+  confirmed?: boolean;
 }
 
 export type SceneChangeKind =
@@ -260,6 +264,8 @@ export interface VisionFrameResult {
   modelLicense: string;
   latencyMs: number;
   loadMs?: number;
+  rawCount?: number;
+  suppressedCount?: number;
   detections: VisionDetection[];
   tracks: VisionTrack[];
   changes: SceneChangeEvent[];

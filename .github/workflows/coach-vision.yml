@@ -14,6 +14,7 @@ on:
     branches:
       - 'feat/visual-game-understanding'
       - 'feat/visual-understanding'
+      - 'feat/mission-07a-detection-reliability'
     paths:
       - 'src/**'
       - 'fixtures/vision/**'
@@ -135,6 +136,13 @@ jobs:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p vision-report/acceptance && timeout 1500 node scripts/coach-vision.cjs
 
+      - name: Detection reliability benchmark (Mission 07A) on the same fixtures and ground truth
+        id: reliability
+        continue-on-error: true
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/reliability && timeout 1500 node scripts/coach-vision-reliability.cjs
+
       - name: Mission 05 Game Coach acceptance suite
         id: mission05_acceptance
         continue-on-error: true
@@ -168,7 +176,7 @@ jobs:
       - name: Every evidence step passed
         if: always()
         run: |
-          echo "benchmark=${{ steps.benchmark.outcome }} acceptance=${{ steps.acceptance.outcome }} mission05-acceptance=${{ steps.mission05_acceptance.outcome }} mission05-benchmark=${{ steps.mission05_benchmark.outcome }}"
+          echo "benchmark=${{ steps.benchmark.outcome }} acceptance=${{ steps.acceptance.outcome }} reliability=${{ steps.reliability.outcome }} mission05-acceptance=${{ steps.mission05_acceptance.outcome }} mission05-benchmark=${{ steps.mission05_benchmark.outcome }}"
           node -e '
             const fs = require("node:fs");
             const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
@@ -235,8 +243,19 @@ jobs:
             }
             const probe = read("vision-report/probe-report.json");
             if (probe) console.log("PROBE loadMs=" + probe.loadMs + " memoryMb=" + probe.memoryMb + " error=" + probe.error);
+            const reliability = read("vision-report/reliability/reliability-report.json");
+            if (reliability) {
+              console.log("RELIABILITY baseline " + JSON.stringify(reliability.baseline));
+              if (reliability.ablation) console.log("RELIABILITY ablation " + JSON.stringify(reliability.ablation.overall));
+              if (reliability.enabled) console.log("RELIABILITY enabled " + JSON.stringify(reliability.enabled.overall));
+              console.log("RELIABILITY gates " + JSON.stringify(reliability.checks || {}));
+              if (reliability.enabled && reliability.enabled.genres) {
+                console.log("RELIABILITY genres " + JSON.stringify(Object.fromEntries(Object.entries(reliability.enabled.genres).map(([name, row]) => [name, { detections: row.detections, tp: row.truePositives, fp: row.falsePositives, fn: row.falseNegatives, precision: row.strictPrecision, recall: row.recall, tracking: row.trackingAccuracy, duplicateTrackRate: row.duplicateTrackRate, tactical: row.tacticalAccuracy, unknown: row.unknownHandling }]))));
+              }
+            }
           '
           test "${{ steps.benchmark.outcome }}" = "success"
           test "${{ steps.acceptance.outcome }}" = "success"
+          test "${{ steps.reliability.outcome }}" = "success"
           test "${{ steps.mission05_acceptance.outcome }}" = "success"
           test "${{ steps.mission05_benchmark.outcome }}" = "success"

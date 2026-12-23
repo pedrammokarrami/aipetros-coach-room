@@ -30,12 +30,17 @@ import type {
   VisionTrack,
 } from './types';
 import {
+  CONFIRM_FRAMES,
   DEFAULT_THRESHOLD,
+  NMS_CONTAINMENT,
+  NMS_IOU,
+  RELIABLE_CONFIDENCE,
   VISION_MODEL_LABEL,
   VISION_MODEL_LICENSE,
   VISION_MODEL_SIZE_MB,
   isReliableDetection,
   readVisualFrame,
+  setVisionConfig,
   visionLastError,
 } from './vision';
 
@@ -190,10 +195,16 @@ function failedFrame(
 export default function VisionLab() {
   const [files, setFiles] = useState<File[]>([]);
   const [threshold, setThreshold] = useState(String(DEFAULT_THRESHOLD));
+  const [iouThreshold, setIouThreshold] = useState(String(NMS_IOU));
+  const [reliableConfidence, setReliableConfidence] = useState(String(RELIABLE_CONFIDENCE));
+  const [confirmFrames, setConfirmFrames] = useState(String(CONFIRM_FRAMES));
   const [busy, setBusy] = useState(false);
   const [outcomes, setOutcomes] = useState<FrameOutcome[]>([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
   const thresholdRef = useRef(String(DEFAULT_THRESHOLD));
+  const iouRef = useRef(String(NMS_IOU));
+  const reliableRef = useRef(String(RELIABLE_CONFIDENCE));
+  const confirmRef = useRef(String(CONFIRM_FRAMES));
   const runRef = useRef(0);
   const previewsRef = useRef<string[]>([]);
 
@@ -216,6 +227,13 @@ export default function VisionLab() {
     const limit = Number.isFinite(parsed)
       ? Math.min(0.9, Math.max(0.05, parsed))
       : DEFAULT_THRESHOLD;
+    setVisionConfig({
+      threshold: limit,
+      nmsIou: Number(iouRef.current),
+      nmsContainment: Number(iouRef.current) >= 1 ? 1 : NMS_CONTAINMENT,
+      reliableConfidence: Number(reliableRef.current),
+      confirmFrames: Number(confirmRef.current),
+    });
     setBusy(true);
     setCurrentIndex(-1);
     setOutcomes([]);
@@ -436,6 +454,54 @@ export default function VisionLab() {
                 }}
               />
             </label>
+            <label className="flex w-28 flex-col gap-1 text-[11px] font-bold tracking-[0.12em] text-slate-400 uppercase">
+              NMS IoU
+              <input
+                type="number"
+                min={0.05}
+                max={1}
+                step={0.05}
+                data-testid="vision-iou"
+                value={iouThreshold}
+                className="w-full rounded-lg border border-white/10 bg-[#060c15] px-2 py-2 text-xs font-normal tracking-normal text-slate-200 normal-case"
+                onChange={(event) => {
+                  setIouThreshold(event.target.value);
+                  iouRef.current = event.target.value;
+                }}
+              />
+            </label>
+            <label className="flex w-28 flex-col gap-1 text-[11px] font-bold tracking-[0.12em] text-slate-400 uppercase">
+              Reliable
+              <input
+                type="number"
+                min={0.05}
+                max={0.95}
+                step={0.05}
+                data-testid="vision-reliable"
+                value={reliableConfidence}
+                className="w-full rounded-lg border border-white/10 bg-[#060c15] px-2 py-2 text-xs font-normal tracking-normal text-slate-200 normal-case"
+                onChange={(event) => {
+                  setReliableConfidence(event.target.value);
+                  reliableRef.current = event.target.value;
+                }}
+              />
+            </label>
+            <label className="flex w-24 flex-col gap-1 text-[11px] font-bold tracking-[0.12em] text-slate-400 uppercase">
+              Confirm
+              <input
+                type="number"
+                min={1}
+                max={10}
+                step={1}
+                data-testid="vision-confirm"
+                value={confirmFrames}
+                className="w-full rounded-lg border border-white/10 bg-[#060c15] px-2 py-2 text-xs font-normal tracking-normal text-slate-200 normal-case"
+                onChange={(event) => {
+                  setConfirmFrames(event.target.value);
+                  confirmRef.current = event.target.value;
+                }}
+              />
+            </label>
             <button
               type="button"
               data-testid="vision-run"
@@ -459,6 +525,9 @@ export default function VisionLab() {
               data-detections={detections.length}
               data-tracks={tracks.length}
               data-changes={changes.length}
+              data-raw={last?.result.rawCount ?? ''}
+              data-suppressed={last?.result.suppressedCount ?? ''}
+              data-nms-iou={iouThreshold}
               className={
                 status === 'ready'
                   ? 'rounded-full border border-emerald-400/40 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-200'
