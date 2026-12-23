@@ -104,21 +104,23 @@ jobs:
           MULTIMODAL_API_KEY: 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
         run: |
           set +e
+          ffmpeg -y -loglevel error -i fixtures/vision/photos/football-match.jpg -vf "scale='min(480,iw)':-2" -q:v 5 /tmp/probe.jpg
           python3 - <<'PY'
-          import json
-          url = 'https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg'
+          import base64, json
+          b = base64.b64encode(open('/tmp/probe.jpg', 'rb').read()).decode()
+          print('image bytes', len(b))
           cases = [
-              ('omni_url', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', url, {'chat_template_kwargs': {'enable_thinking': False}, 'top_k': 1}),
-              ('supervl_url', 'nvidia/nemotron-3.5-super-vl-120b-a12b', url, {}),
-              ('inkling_url', 'thinkingmachines/inkling-2-mini', url, {}),
-              ('glm_url', 'z-ai/glm-5.3-flash', url, {}),
+              ('omni', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', {'chat_template_kwargs': {'enable_thinking': False}, 'top_k': 1}),
+              ('supervl', 'nvidia/nemotron-3.5-super-vl-120b-a12b', {}),
+              ('inkling', 'thinkingmachines/inkling-2-mini', {}),
+              ('qwen', 'qwen/qwen4-35b-a3b', {}),
           ]
-          for name, model, image_url, extra in cases:
+          for name, model, extra in cases:
               payload = {
                   'model': model,
                   'messages': [{'role': 'user', 'content': [
                       {'type': 'text', 'text': 'What is in this image? Reply as JSON {"description":"..."}'},
-                      {'type': 'image_url', 'image_url': {'url': image_url}},
+                      {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + b}},
                   ]}],
                   'max_tokens': 64,
                   'temperature': 0.2,
@@ -129,7 +131,7 @@ jobs:
           PY
           for f in /tmp/case_*.json; do
             echo "--- $f ---"
-            curl -sS --max-time 25 -w '\nHTTP %{http_code} in %{time_total}s\n' \
+            curl -sS --max-time 45 -w '\nHTTP %{http_code} in %{time_total}s\n' \
               https://integrate.api.nvidia.com/v1/chat/completions \
               -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
               -H 'Content-Type: application/json' -H 'Accept: application/json' \
