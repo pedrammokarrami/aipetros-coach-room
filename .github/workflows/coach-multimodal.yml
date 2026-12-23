@@ -122,9 +122,11 @@ jobs:
           print('tiny bytes', len(tiny), 'small bytes', len(small))
           ids = set(open('/tmp/ids.txt').read().splitlines())
           candidates = [
-              'google/gemma-3-12b-it',
-              'google/gemma-3-4b-it',
-              'nvidia/cosmos-reason2-8b',
+              'thinkingmachines/inkling-2-mini',
+              'thinkingmachines/inkling-2-small',
+              'stepfun-ai/step-5-preview',
+              'z-ai/glm-5.3-flash',
+              'minimaxai/minimax-m3.1-flash',
               'nvidia/nemotron-3.5-super-vl-120b-a12b',
           ]
           chosen = [c for c in candidates if c in ids]
