@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - 'feat/multimodal-ai-coach'
+      - 'test/nvidia-real'
     paths:
       - 'src/**'
       - 'scripts/coach-multimodal-e2e.ts'
@@ -89,9 +90,10 @@ jobs:
         env:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MULTIMODAL_API_KEY: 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
           COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
         run: |
-          if [ -n "$POLLINATIONS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$COACH_MULTIMODAL_ENDPOINT" ]; then
+          if [ -n "$POLLINATIONS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$MULTIMODAL_API_KEY" ] || [ -n "$COACH_MULTIMODAL_ENDPOINT" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -102,9 +104,12 @@ jobs:
         env:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MULTIMODAL_API_KEY: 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
+          MULTIMODAL_PROVIDER: openai-compatible
+          MULTIMODAL_BASE_URL: https://integrate.api.nvidia.com/v1
+          MULTIMODAL_MODEL: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
           COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
-          MULTIMODAL_PROVIDER: ${{ vars.MULTIMODAL_PROVIDER }}
-          MULTIMODAL_MODEL: ${{ vars.MULTIMODAL_MODEL }}
+          MULTIMODAL_TIMEOUT_MS: '120000'
         run: timeout 300 npx tsx scripts/coach-multimodal-e2e.ts
 
       - name: Note when no real provider credential is configured
