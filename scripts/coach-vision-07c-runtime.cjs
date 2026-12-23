@@ -363,7 +363,7 @@ async function offlineCheck(browser, context, truth) {
     const sportsPath = path.join(REPORT_ROOT, truth.frames.find((frame) => frame.genre === 'sports').file);
     const frames = await b.runPass(page, [sportsPath], {
       threshold: b.THRESHOLD,
-      profile: 'auto',
+      profile: 'sports',
       specialized: 'on',
     });
     const last = frames[frames.length - 1];
@@ -420,11 +420,11 @@ async function webgpuFallbackCheck(browser, truth) {
     const sportsPath = path.join(REPORT_ROOT, truth.frames.find((frame) => frame.genre === 'sports').file);
     const frames = await b.runPass(page, [sportsPath], {
       threshold: b.THRESHOLD,
-      profile: 'auto',
+      profile: 'sports',
       specialized: 'on',
     });
-    const last = frames[frames.length - 1];
-    const runtime = last && last.result ? last.result.runtime : null;
+    const last = frames[frames.length - 1] || { result: {} };
+    const runtime = last.result ? last.result.runtime : null;
     const checks = {
       'webgpu fallback: the frame is still ready': last.result.status === 'ready',
       'webgpu fallback: the WASM backend was used when WebGPU failed': Boolean(runtime && runtime.backend === 'wasm'),
@@ -435,7 +435,14 @@ async function webgpuFallbackCheck(browser, truth) {
       'webgpu fallback: no uncaught page error': notes.filter((line) => line.startsWith('pageerror')).length === 0,
     };
     await page.screenshot({ path: path.join(REPORT_DIR, 'screenshots', '07c-runtime-webgpu-fallback.png'), timeout: 20000 }).catch(() => undefined);
-    return { checks, notes, runtime };
+    return {
+      checks,
+      notes,
+      runtime,
+      errorMessage: last.result.error || '',
+      status: last.result.status || '',
+      detections: (last.result.detections || []).length,
+    };
   } finally {
     await context.close().catch(() => undefined);
   }
@@ -582,14 +589,14 @@ function buildChecks(report) {
   checks['sports change accuracy does not regress'] = (sports.changeAccuracy ?? 0) >= GATES.sportsChangeAccuracy;
   checks['sports-motion recall >= 1'] = (motion.recall ?? 0) >= GATES.motionRecall;
   checks['sports-motion expected events >= 1'] = (motion.eventAccuracy ?? 0) >= GATES.motionEventAccuracy;
-  const latencyImprovement = report.baseline.overall.latencyAvgMs
-    ? (report.baseline.overall.latencyAvgMs - (full.latencyAvgMs ?? report.baseline.overall.latencyAvgMs)) /
-      report.baseline.overall.latencyAvgMs
+  const latencyImprovement = report.baseline07B.overall.latencyAvgMs
+    ? (report.baseline07B.overall.latencyAvgMs - (full.latencyAvgMs ?? report.baseline07B.overall.latencyAvgMs)) /
+      report.baseline07B.overall.latencyAvgMs
     : 0;
   report.latencyImprovementPct = Number((latencyImprovement * 100).toFixed(1));
   checks[`average latency improves by at least ${GATES.latencyImprovementMinPct}%`] = latencyImprovement * 100 >= GATES.latencyImprovementMinPct;
   checks['average latency is measured'] = typeof full.latencyAvgMs === 'number' && full.latencyAvgMs > 0;
-  checks['P95 latency does not regress by more than 5%'] = (full.latencyP95Ms ?? Infinity) <= report.baseline.overall.latencyP95Ms * 1.05;
+  checks['P95 latency does not regress by more than 5%'] = (full.latencyP95Ms ?? Infinity) <= report.baseline07B.overall.latencyP95Ms * 1.05;
   checks['the secondary detector is not run on every Sports frame'] = report.pass.runtime.scheduler.runs <= GATES.secondaryRunsMax;
   checks['the scheduler skips redundant specialized runs with a reason'] = report.pass.runtime.scheduler.skips >= GATES.secondarySkipsMin && report.pass.runtime.secondary.skipReasons.length > 0;
   checks['skipped frames still keep primary detections'] = report.pressKeepsPrimary === true;
@@ -639,17 +646,17 @@ function htmlReport(report) {
 <h2>Checks</h2><table><tr><th>Result</th><th>Check</th></tr>${checksRows}</table>
 <h2>07B baseline vs 07C</h2>
 <table><tr><th>Metric</th><th>07B baseline</th><th>07C</th></tr>
-<tr><td>Precision</td><td>${pctText(report.baseline.overall.precision)}</td><td>${pctText(report.pass.overall.strictPrecision)}</td></tr>
-<tr><td>Recall</td><td>${pctText(report.baseline.overall.recall)}</td><td>${pctText(report.pass.overall.recall)}</td></tr>
-<tr><td>Region precision</td><td>${pctText(report.baseline.overall.regionPrecision)}</td><td>${pctText(report.pass.overall.regionPrecision)}</td></tr>
-<tr><td>Tracking accuracy</td><td>${pctText(report.baseline.overall.trackingAccuracy)}</td><td>${pctText(report.pass.overall.trackingAccuracy)}</td></tr>
-<tr><td>Duplicate track rate</td><td>${pctText(report.baseline.overall.duplicateTrackRate)}</td><td>${pctText(report.pass.overall.duplicateTrackRate)}</td></tr>
-<tr><td>Tactical accuracy</td><td>${pctText(report.baseline.overall.tacticalAccuracy)}</td><td>${pctText(report.pass.overall.tacticalAccuracy)}</td></tr>
-<tr><td>Change accuracy</td><td>${pctText(report.baseline.overall.changeAccuracy)}</td><td>${pctText(report.pass.overall.changeAccuracy)}</td></tr>
-<tr><td>Average latency</td><td>${report.baseline.overall.latencyAvgMs} ms</td><td>${report.pass.overall.latencyAvgMs} ms (${report.latencyImprovementPct ?? 0}% faster)</td></tr>
-<tr><td>P95 latency</td><td>${report.baseline.overall.latencyP95Ms} ms</td><td>${report.pass.overall.latencyP95Ms} ms</td></tr>
-<tr><td>Memory avg/max</td><td>${report.baseline.overall.memoryMbAvg} MB</td><td>${rt.peakMemoryMb} MB peak</td></tr>
-<tr><td>Model load</td><td>${report.baseline.overall.modelLoadMs} ms / ${report.baseline.overall.secondaryLoadMs} ms</td><td>${rt.modelLoadMs} ms / ${rt.secondaryLoadMs} ms</td></tr>
+<tr><td>Precision</td><td>${pctText(report.baseline07B.overall.precision)}</td><td>${pctText(report.pass.overall.strictPrecision)}</td></tr>
+<tr><td>Recall</td><td>${pctText(report.baseline07B.overall.recall)}</td><td>${pctText(report.pass.overall.recall)}</td></tr>
+<tr><td>Region precision</td><td>${pctText(report.baseline07B.overall.regionPrecision)}</td><td>${pctText(report.pass.overall.regionPrecision)}</td></tr>
+<tr><td>Tracking accuracy</td><td>${pctText(report.baseline07B.overall.trackingAccuracy)}</td><td>${pctText(report.pass.overall.trackingAccuracy)}</td></tr>
+<tr><td>Duplicate track rate</td><td>${pctText(report.baseline07B.overall.duplicateTrackRate)}</td><td>${pctText(report.pass.overall.duplicateTrackRate)}</td></tr>
+<tr><td>Tactical accuracy</td><td>${pctText(report.baseline07B.overall.tacticalAccuracy)}</td><td>${pctText(report.pass.overall.tacticalAccuracy)}</td></tr>
+<tr><td>Change accuracy</td><td>${pctText(report.baseline07B.overall.changeAccuracy)}</td><td>${pctText(report.pass.overall.changeAccuracy)}</td></tr>
+<tr><td>Average latency</td><td>${report.baseline07B.overall.latencyAvgMs} ms</td><td>${report.pass.overall.latencyAvgMs} ms (${report.latencyImprovementPct ?? 0}% faster)</td></tr>
+<tr><td>P95 latency</td><td>${report.baseline07B.overall.latencyP95Ms} ms</td><td>${report.pass.overall.latencyP95Ms} ms</td></tr>
+<tr><td>Memory avg/max</td><td>${report.baseline07B.overall.memoryMbAvg} MB</td><td>${rt.peakMemoryMb} MB peak</td></tr>
+<tr><td>Model load</td><td>${report.baseline07B.overall.modelLoadMs} ms / ${report.baseline07B.overall.secondaryLoadMs} ms</td><td>${rt.modelLoadMs} ms / ${rt.secondaryLoadMs} ms</td></tr>
 <tr><td>Specialized runs / skips</td><td>all eligible frames (07B)</td><td>${rt.scheduler.runs} run / ${rt.scheduler.skips} skip</td></tr>
 <tr><td>Frame processing avg/P95</td><td>not recorded in 07B</td><td>${rt.frameProcessingMsAvg} / ${rt.frameProcessingMsP95} ms</td></tr>
 <tr><td>Runtime backend</td><td>WASM CPU</td><td>${escapeHtml(rt.backend)} (fallback frames ${rt.fallbackFrames}, WebGPU available ${rt.webgpuAvailable})</td></tr>
@@ -744,6 +751,7 @@ async function main() {
     report.offline = await offlineCheck(browser, context, truth);
     log('07C WEBGPU fallback checks');
     report.webgpuFallback = await webgpuFallbackCheck(browser, truth);
+    log(`07C WEBGPU ${JSON.stringify({ checks: report.webgpuFallback.checks, errorMessage: report.webgpuFallback.errorMessage, status: report.webgpuFallback.status, runtime: report.webgpuFallback.runtime, notes: report.webgpuFallback.notes })}`);
     await context.close().catch(() => undefined);
 
     log('07C DEVICE matrix browser emulation');
