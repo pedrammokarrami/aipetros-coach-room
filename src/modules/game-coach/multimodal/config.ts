@@ -93,22 +93,22 @@ export const MULTIMODAL_MODELS: MultimodalModelOption[] = [
     notes: 'Cheapest native-video option in the catalogue; smaller model than Gemini 3.8 Flash.',
   },
   {
-    id: 'gemini:gemini-2.5-flash',
+    id: 'gemini:gemini-3.8-flash',
     provider: 'gemini',
-    model: 'gemini-2.5-flash',
-    title: 'Gemini 2.5 Flash (Google AI Studio)',
+    model: 'gemini-3.8-flash',
+    title: 'Gemini 3.8 Flash (Google AI Studio)',
     input: ['text', 'image', 'audio', 'video'],
     nativeVideo: true,
     pricing: {
       currency: 'USD',
-      promptTextPer1M: 0.3,
-      promptImagePer1M: 0.3,
-      promptVideoPer1M: 0.3,
-      completionPer1M: 2.5,
+      promptTextPer1M: 0,
+      promptImagePer1M: 0,
+      promptVideoPer1M: 0,
+      completionPer1M: 0,
     },
     contextTokens: 1048576,
     notes:
-      'Direct Google API with native video. Free tier is available; listed unit prices are approximate and should be checked on the current pricing page.',
+      'Direct Google API with native video. Google AI Studio lists it on the free tier (verified 2026-12-23, rate-limited); verify current limits and paid rates.',
   },
 ];
 
@@ -164,7 +164,7 @@ export function findModelOption(
 
 export function defaultModelFor(provider: MultimodalProviderId): string {
   if (provider === 'pollinations') return 'google/gemini-3.8-flash';
-  if (provider === 'gemini') return 'gemini-2.5-flash';
+  if (provider === 'gemini') return 'gemini-3.8-flash';
   return '';
 }
 

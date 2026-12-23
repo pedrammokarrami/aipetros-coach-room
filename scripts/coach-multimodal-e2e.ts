@@ -8,7 +8,7 @@
 //
 // Providers (choose with MULTIMODAL_PROVIDER or by which key is present):
 //   pollinations      POLLINATIONS_API_KEY, model google/gemini-3.8-flash
-//   gemini            GEMINI_API_KEY, model gemini-2.5-flash
+//   gemini            GEMINI_API_KEY, model gemini-3.8-flash
 //   openai-compatible MULTIMODAL_BASE_URL + MULTIMODAL_MODEL + optional OPENAI_API_KEY
 //   proxy             COACH_MULTIMODAL_ENDPOINT (same-origin backend)
 import { spawnSync } from 'node:child_process';
@@ -202,7 +202,7 @@ function resolveProvider(): MultimodalConfig {
     if (!overrides.model) overrides.model = process.env.POLLINATIONS_MODEL || 'google/gemini-3.8-flash';
   } else if (provider === 'gemini') {
     overrides.apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
-    if (!overrides.model) overrides.model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    if (!overrides.model) overrides.model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
   } else if (provider === 'openai-compatible') {
     overrides.apiKey = process.env.MULTIMODAL_API_KEY || process.env.OPENAI_API_KEY || '';
     overrides.baseUrl = process.env.MULTIMODAL_BASE_URL || '';

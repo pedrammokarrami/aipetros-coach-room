@@ -285,7 +285,7 @@ async function callGemini(params: ProviderCallParams): Promise<ProviderCallResul
   if (!config.apiKey) {
     throw new MultimodalError('The Gemini provider needs an API key.', 'config');
   }
-  const model = config.model || 'gemini-2.5-flash';
+  const model = config.model || 'gemini-3.8-flash';
   const base = (config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
   const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(
     config.apiKey,
