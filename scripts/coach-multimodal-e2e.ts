@@ -63,9 +63,33 @@ function textOfAnalysis(analysis: {
 }
 
 function imageVisual(filePath: string): VisualInput {
-  const buffer = fs.readFileSync(filePath);
-  const ext = path.extname(filePath).toLowerCase();
-  const mimeType = ext === '.png' ? 'image/png' : 'image/jpeg';
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  let preparedPath = filePath;
+  let mimeType = path.extname(filePath).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+  if (ffmpegAvailable()) {
+    const bounded = path.join(
+      OUT_DIR,
+      `${path.basename(filePath).replace(/\.[^.]+$/, '')}-bounded-1280.jpg`,
+    );
+    const result = runFfmpeg([
+      '-y',
+      '-i',
+      filePath,
+      '-vf',
+      "scale='min(1280,iw)':-2",
+      '-q:v',
+      '3',
+      bounded,
+    ]);
+    if (result.ok && fs.existsSync(bounded)) {
+      preparedPath = bounded;
+      mimeType = 'image/jpeg';
+    }
+  }
+  const buffer = fs.readFileSync(preparedPath);
+  log(
+    `IMAGE input ${path.basename(filePath)} -> ${path.basename(preparedPath)} (${buffer.length} bytes base64 payload)`,
+  );
   return {
     kind: 'image',
     name: path.basename(filePath),

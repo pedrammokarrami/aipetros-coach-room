@@ -240,6 +240,7 @@ async function callOpenAiCompatible(params: ProviderCallParams): Promise<Provide
     ],
     temperature: config.temperature,
     max_tokens: config.maxOutputTokens,
+    stream: false,
   };
   // NVIDIA Nemotron Omni emits chain-of-thought by default; the coach parser
   // needs the JSON answer without a visible reasoning trace.
