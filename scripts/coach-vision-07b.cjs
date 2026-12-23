@@ -401,6 +401,13 @@ function scoreFrame(gtFrame, appFrame, metrics, profileExpectation) {
     duplicateTracks: flagged.size,
     latencyMs: lat,
     memoryMb: appFrame.result.memoryMb ?? null,
+    ocr: (appFrame.ocrLines || []).map((line) => line.text),
+    changes: (appFrame.result.changes || []).map((change) => `${change.kind}:${change.subject}`),
+    detections: detections.map(
+      (det) =>
+        `${det.className}:${det.cocoClass}:${Math.round(det.confidence * 100)}:${det.verified ? 'v' : '-'}:${det.trackId || '-'}:${det.model}`,
+    ),
+    decision: appFrame.decision,
   };
 }
 

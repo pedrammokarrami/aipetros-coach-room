@@ -1,0 +1,79 @@
+name: coach vision 07B sports diagnostics
+
+on:
+  push:
+    branches:
+      - 'feat/mission-07b-game-aware-vision'
+    paths:
+      - 'scripts/coach-vision-07b-debug.cjs'
+      - '.github/workflows/coach-vision-07b-debug.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    name: print sports frames OCR detections changes and decision
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the app
+        run: npm install --no-audit --no-fund
+      - name: Fetch the ONNX models
+        run: |
+          set -euo pipefail
+          dir=public/models/onnx-community/rtdetr_v2_r18vd-ONNX
+          mkdir -p "$dir/onnx"
+          base=https://huggingface.co/onnx-community/rtdetr_v2_r18vd-ONNX/resolve/main
+          curl -fsSL --retry 3 -o "$dir/config.json" "$base/config.json"
+          curl -fsSL --retry 3 -o "$dir/preprocessor_config.json" "$base/preprocessor_config.json"
+          curl -fsSL --retry 3 -o "$dir/onnx/model_quantized.onnx" "$base/onnx/model_quantized.onnx"
+          ys=public/models/Xenova/yolos-tiny
+          mkdir -p "$ys/onnx"
+          ybase=https://huggingface.co/Xenova/yolos-tiny/resolve/main
+          curl -fsSL --retry 3 -o "$ys/config.json" "$ybase/config.json"
+          curl -fsSL --retry 3 -o "$ys/preprocessor_config.json" "$ybase/preprocessor_config.json"
+          curl -fsSL --retry 3 -o "$ys/onnx/model_quantized.onnx" "$ybase/onnx/model_quantized.onnx"
+      - name: Build the app and copy the model
+        run: |
+          set -euo pipefail
+          npm run build
+          mkdir -p dist/models
+          cp -r public/models/. dist/models/
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+      - name: Serve the built app
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > preview.log 2>&1 &
+          node -e '
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            (async () => {
+              for (let attempt = 0; attempt < 25; attempt += 1) {
+                try {
+                  const answer = await fetch("http://127.0.0.1:4173/");
+                  const text = await answer.text();
+                  if (answer.ok && text.includes("AIGAMERIA")) return console.log("preview ready");
+                } catch {}
+                await sleep(1000);
+              }
+              console.log("preview did not answer");
+            })();
+          '
+      - name: Generate the fixtures and ground truth
+        run: |
+          set -euo pipefail
+          timeout 300 node scripts/coach-vision-fixtures.cjs
+          mkdir -p vision-report/07b
+          timeout 300 node scripts/coach-vision-07b-fixtures.cjs
+      - name: Print the sports diagnostics
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: timeout 900 node scripts/coach-vision-07b-debug.cjs

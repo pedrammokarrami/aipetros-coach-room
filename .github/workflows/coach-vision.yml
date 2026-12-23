@@ -290,6 +290,27 @@ jobs:
               console.log("MISSION07B runtime " + JSON.stringify(mission07b.runtime && mission07b.runtime.checks));
               console.log("MISSION07B fallback " + JSON.stringify(mission07b.fallback && mission07b.fallback.checks));
               console.log("MISSION07B problems " + JSON.stringify(mission07b.problems || []));
+              for (const passName of ["generic_no_specialized", "specialized_off", "full"]) {
+                const pass = mission07b.passes && mission07b.passes[passName];
+                if (!pass || !Array.isArray(pass.frames)) continue;
+                for (const frame of pass.frames) {
+                  if (!String(frame.id || "").startsWith("sports")) continue;
+                  console.log("MISSION07B frame " + passName + " " + JSON.stringify({
+                    id: frame.id,
+                    status: frame.status,
+                    profile: frame.profile,
+                    profileFallback: frame.profileFallback,
+                    secondary: frame.secondaryStatus,
+                    matched: frame.matched,
+                    expected: frame.expected,
+                    ocr: frame.ocr,
+                    changes: frame.changes,
+                    events: frame.events,
+                    detections: frame.detections,
+                    decision: frame.decision,
+                  }));
+                }
+              }
               if (mission07b.error) console.log("MISSION07B error " + String(mission07b.error).slice(0, 1200));
             }
           '
