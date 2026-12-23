@@ -232,7 +232,7 @@ async function callOpenAiCompatible(params: ProviderCallParams): Promise<Provide
     throw new MultimodalError('No multimodal model is configured.', 'config');
   }
   const parts = openAiContentParts(visual, config.provider, model);
-  const body = {
+  const body: Record<string, unknown> = {
     model,
     messages: [
       { role: 'system', content: system },
@@ -241,6 +241,12 @@ async function callOpenAiCompatible(params: ProviderCallParams): Promise<Provide
     temperature: config.temperature,
     max_tokens: config.maxOutputTokens,
   };
+  // NVIDIA Nemotron Omni emits chain-of-thought by default; the coach parser
+  // needs the JSON answer without a visible reasoning trace.
+  if (/nemotron-3-nano-omni/i.test(model)) {
+    body.top_k = 1;
+    body.chat_template_kwargs = { enable_thinking: false };
+  }
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
