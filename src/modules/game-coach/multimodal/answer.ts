@@ -319,7 +319,6 @@ export function multimodalAnswerCore(
     evidence: unique(evidence),
     confidence: analysis.confidence,
     uncertainties,
-    followUps: analysis.followUps,
     state,
     multimodal: telemetry,
     analysis: {
