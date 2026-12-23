@@ -104,6 +104,7 @@ jobs:
           MULTIMODAL_API_KEY: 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
         run: |
           set +e
+          ls -lh fixtures/vision/photos fixtures/vision/videos
           echo '--- models ---'
           curl -sS --max-time 30 -w '\nHTTP %{http_code} in %{time_total}s\n' \
             https://integrate.api.nvidia.com/v1/models \
