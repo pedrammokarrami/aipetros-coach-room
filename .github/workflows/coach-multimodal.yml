@@ -104,49 +104,32 @@ jobs:
           MULTIMODAL_API_KEY: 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
         run: |
           set +e
-          curl -sS --max-time 30 https://integrate.api.nvidia.com/v1/models \
-            -H "Authorization: Bearer $MULTIMODAL_API_KEY" -H 'Accept: application/json' -o /tmp/models.json
           python3 - <<'PY'
           import json
-          data = json.load(open('/tmp/models.json')).get('data', [])
-          ids = [m.get('id', '') for m in data]
-          print('all model ids:', ids)
-          open('/tmp/ids.txt', 'w').write('\n'.join(ids))
-          PY
-          ffmpeg -y -loglevel error -f lavfi -i color=c=red:s=256x256 -frames:v 1 -q:v 5 /tmp/tiny.jpg
-          ffmpeg -y -loglevel error -i fixtures/vision/photos/football-match.jpg -vf "scale='min(480,iw)':-2" -q:v 5 /tmp/probe.jpg
-          python3 - <<'PY'
-          import base64, json
-          tiny = base64.b64encode(open('/tmp/tiny.jpg', 'rb').read()).decode()
-          small = base64.b64encode(open('/tmp/probe.jpg', 'rb').read()).decode()
-          print('tiny bytes', len(tiny), 'small bytes', len(small))
-          ids = set(open('/tmp/ids.txt').read().splitlines())
-          candidates = [
-              'thinkingmachines/inkling-2-mini',
-              'thinkingmachines/inkling-2-small',
-              'stepfun-ai/step-5-preview',
-              'z-ai/glm-5.3-flash',
-              'minimaxai/minimax-m3.1-flash',
-              'nvidia/nemotron-3.5-super-vl-120b-a12b',
+          url = 'https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg'
+          cases = [
+              ('omni_url', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', url, {'chat_template_kwargs': {'enable_thinking': False}, 'top_k': 1}),
+              ('supervl_url', 'nvidia/nemotron-3.5-super-vl-120b-a12b', url, {}),
+              ('inkling_url', 'thinkingmachines/inkling-2-mini', url, {}),
+              ('glm_url', 'z-ai/glm-5.3-flash', url, {}),
           ]
-          chosen = [c for c in candidates if c in ids]
-          print('testing:', chosen)
-          for model in chosen:
+          for name, model, image_url, extra in cases:
               payload = {
                   'model': model,
                   'messages': [{'role': 'user', 'content': [
-                      {'type': 'text', 'text': 'What color is this image? Reply as JSON {"color":"..."}'},
-                      {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + tiny}},
+                      {'type': 'text', 'text': 'What is in this image? Reply as JSON {"description":"..."}'},
+                      {'type': 'image_url', 'image_url': {'url': image_url}},
                   ]}],
                   'max_tokens': 64,
                   'temperature': 0.2,
                   'stream': False,
+                  **extra,
               }
-              open('/tmp/probe_' + model.replace('/', '_') + '.json', 'w').write(json.dumps(payload))
+              open('/tmp/case_' + name + '.json', 'w').write(json.dumps(payload))
           PY
-          for f in /tmp/probe_*.json; do
+          for f in /tmp/case_*.json; do
             echo "--- $f ---"
-            curl -sS --max-time 30 -w '\nHTTP %{http_code} in %{time_total}s\n' \
+            curl -sS --max-time 25 -w '\nHTTP %{http_code} in %{time_total}s\n' \
               https://integrate.api.nvidia.com/v1/chat/completions \
               -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
               -H 'Content-Type: application/json' -H 'Accept: application/json' \
