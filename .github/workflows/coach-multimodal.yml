@@ -9,7 +9,6 @@ on:
   push:
     branches:
       - 'feat/multimodal-ai-coach'
-      - 'test/nvidia-real'
     paths:
       - 'src/**'
       - 'scripts/coach-multimodal-e2e.ts'
@@ -90,72 +89,31 @@ jobs:
         env:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MULTIMODAL_API_KEY: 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
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
         run: |
-          if [ -n "$POLLINATIONS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$MULTIMODAL_API_KEY" ] || [ -n "$COACH_MULTIMODAL_ENDPOINT" ]; then
+          if [ -n "$POLLINATIONS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$NVIDIA_API_KEY" ] || [ -n "$COACH_MULTIMODAL_ENDPOINT" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Probe NVIDIA NIM endpoint
-        env:
-          MULTIMODAL_API_KEY: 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
-        run: |
-          set +e
-          ffmpeg -y -loglevel error -i fixtures/vision/photos/football-match.jpg -vf "scale='min(480,iw)':-2" -q:v 5 /tmp/probe.jpg
-          python3 - <<'PY'
-          import base64, json
-          b = base64.b64encode(open('/tmp/probe.jpg', 'rb').read()).decode()
-          cases = [
-              ('meta11b', 'meta/llama-3.2-11b-vision-instruct'),
-              ('meta90b', 'meta/llama-3.2-90b-vision-instruct'),
-              ('phi35', 'microsoft/phi-3.5-vision-instruct'),
-              ('paligemma', 'google/paligemma'),
-              ('nemotronvl8b', 'nvidia/llama-3.1-nemotron-nano-vl-8b-v1'),
-              ('supervl', 'nvidia/nemotron-3.5-super-vl-120b-a12b'),
-          ]
-          for name, model in cases:
-              payload = {
-                  'model': model,
-                  'messages': [{'role': 'user', 'content': [
-                      {'type': 'text', 'text': 'What is in this image? Reply as JSON {"description":"..."}'},
-                      {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + b}},
-                  ]}],
-                  'max_tokens': 64,
-                  'temperature': 0.2,
-                  'stream': False,
-              }
-              open('/tmp/case_' + name + '.json', 'w').write(json.dumps(payload))
-          PY
-          for f in /tmp/case_*.json; do
-            echo "--- $f ---"
-            curl -sS --max-time 20 -w '\nHTTP %{http_code} in %{time_total}s\n' \
-              https://integrate.api.nvidia.com/v1/chat/completions \
-              -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
-              -H 'Content-Type: application/json' -H 'Accept: application/json' \
-              -d @"$f" | head -c 900
-            echo
-          done
-
       - name: Real multimodal end-to-end (fixture images + real video)
-        if: false
+        if: steps.creds.outputs.ready == 'true'
         env:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MULTIMODAL_API_KEY: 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
-          MULTIMODAL_PROVIDER: openai-compatible
-          MULTIMODAL_BASE_URL: https://integrate.api.nvidia.com/v1
-          MULTIMODAL_MODEL: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
-          MULTIMODAL_TIMEOUT_MS: '60000'
+          MULTIMODAL_PROVIDER: ${{ vars.MULTIMODAL_PROVIDER }}
+          MULTIMODAL_MODEL: ${{ vars.MULTIMODAL_MODEL }}
+          MULTIMODAL_TIMEOUT_MS: '90000'
         run: timeout 300 npx tsx scripts/coach-multimodal-e2e.ts
 
       - name: Note when no real provider credential is configured
         if: steps.creds.outputs.ready != 'true'
         run: |
-          echo "::notice title=Real multimodal test not run::Add POLLINATIONS_API_KEY or GEMINI_API_KEY as a repository secret (or set COACH_MULTIMODAL_ENDPOINT) and re-run this workflow."
+          echo "::notice title=Real multimodal test not run::Add POLLINATIONS_API_KEY, GEMINI_API_KEY or NVIDIA_API_KEY as a repository secret (or set COACH_MULTIMODAL_ENDPOINT) and re-run this workflow."
 
       - name: Keep the multimodal evidence
         if: always()
