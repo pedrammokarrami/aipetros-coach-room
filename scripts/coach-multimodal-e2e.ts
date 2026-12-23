@@ -9,6 +9,7 @@
 // Providers (choose with MULTIMODAL_PROVIDER or by which key is present):
 //   pollinations      POLLINATIONS_API_KEY, model google/gemini-3.8-flash
 //   gemini            GEMINI_API_KEY, model gemini-3.8-flash
+//   nvidia            NVIDIA_API_KEY, model nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 //   openai-compatible MULTIMODAL_BASE_URL + MULTIMODAL_MODEL + optional OPENAI_API_KEY
 //   proxy             COACH_MULTIMODAL_ENDPOINT (same-origin backend)
 import { spawnSync } from 'node:child_process';
@@ -204,6 +205,7 @@ function resolveProvider(): MultimodalConfig {
   const requested = (process.env.MULTIMODAL_PROVIDER || '').trim().toLowerCase();
   const hasPollinations = Boolean(process.env.POLLINATIONS_API_KEY);
   const hasGemini = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+  const hasNvidia = Boolean(process.env.NVIDIA_API_KEY);
   const hasOpenAi = Boolean(process.env.MULTIMODAL_BASE_URL && process.env.MULTIMODAL_MODEL);
   const proxyEndpoint = process.env.COACH_MULTIMODAL_ENDPOINT || '';
   let provider: MultimodalProviderId | '' = '';
@@ -211,11 +213,12 @@ function resolveProvider(): MultimodalConfig {
     provider = requested;
   } else if (hasPollinations) provider = 'pollinations';
   else if (hasGemini) provider = 'gemini';
+  else if (hasNvidia) provider = 'openai-compatible';
   else if (hasOpenAi) provider = 'openai-compatible';
   else if (proxyEndpoint) provider = 'proxy';
   if (!provider) {
     throw new Error(
-      'BLOCKED: no multimodal API credentials. Set POLLINATIONS_API_KEY, GEMINI_API_KEY or ' +
+      'BLOCKED: no multimodal API credentials. Set POLLINATIONS_API_KEY, GEMINI_API_KEY, NVIDIA_API_KEY or ' +
         'MULTIMODAL_BASE_URL+MULTIMODAL_MODEL, or COACH_MULTIMODAL_ENDPOINT for the backend proxy.',
     );
   }
@@ -228,9 +231,16 @@ function resolveProvider(): MultimodalConfig {
     overrides.apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
     if (!overrides.model) overrides.model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
   } else if (provider === 'openai-compatible') {
-    overrides.apiKey = process.env.MULTIMODAL_API_KEY || process.env.OPENAI_API_KEY || '';
-    overrides.baseUrl = process.env.MULTIMODAL_BASE_URL || '';
-    if (!overrides.model) overrides.model = process.env.MULTIMODAL_MODEL || '';
+    const useNvidia = hasNvidia && !process.env.MULTIMODAL_BASE_URL;
+    overrides.apiKey =
+      process.env.MULTIMODAL_API_KEY || process.env.OPENAI_API_KEY || process.env.NVIDIA_API_KEY || '';
+    overrides.baseUrl =
+      process.env.MULTIMODAL_BASE_URL || (useNvidia ? 'https://integrate.api.nvidia.com/v1' : '');
+    if (!overrides.model) {
+      overrides.model =
+        process.env.MULTIMODAL_MODEL ||
+        (useNvidia ? 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning' : '');
+    }
   } else if (provider === 'proxy') {
     overrides.proxyUrls = [proxyEndpoint || '/aigameria-ai/api/v1/coach/analyze'];
   }

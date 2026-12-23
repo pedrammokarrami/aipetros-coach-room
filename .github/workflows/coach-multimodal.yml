@@ -89,9 +89,10 @@ jobs:
         env:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
         run: |
-          if [ -n "$POLLINATIONS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$COACH_MULTIMODAL_ENDPOINT" ]; then
+          if [ -n "$POLLINATIONS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$NVIDIA_API_KEY" ] || [ -n "$COACH_MULTIMODAL_ENDPOINT" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -102,15 +103,17 @@ jobs:
         env:
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
           MULTIMODAL_PROVIDER: ${{ vars.MULTIMODAL_PROVIDER }}
           MULTIMODAL_MODEL: ${{ vars.MULTIMODAL_MODEL }}
+          MULTIMODAL_TIMEOUT_MS: '90000'
         run: timeout 300 npx tsx scripts/coach-multimodal-e2e.ts
 
       - name: Note when no real provider credential is configured
         if: steps.creds.outputs.ready != 'true'
         run: |
-          echo "::notice title=Real multimodal test not run::Add POLLINATIONS_API_KEY or GEMINI_API_KEY as a repository secret (or set COACH_MULTIMODAL_ENDPOINT) and re-run this workflow."
+          echo "::notice title=Real multimodal test not run::Add POLLINATIONS_API_KEY, GEMINI_API_KEY or NVIDIA_API_KEY as a repository secret (or set COACH_MULTIMODAL_ENDPOINT) and re-run this workflow."
 
       - name: Keep the multimodal evidence
         if: always()
