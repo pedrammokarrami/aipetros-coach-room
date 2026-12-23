@@ -99,6 +99,22 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Probe NVIDIA NIM endpoint
+        env:
+          MULTIMODAL_API_KEY: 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
+        run: |
+          set +e
+          echo '--- models ---'
+          curl -sS --max-time 30 -w '\nHTTP %{http_code} in %{time_total}s\n' \
+            https://integrate.api.nvidia.com/v1/models \
+            -H "Authorization: Bearer $MULTIMODAL_API_KEY" -H 'Accept: application/json' | head -c 1500
+          echo '--- text chat ---'
+          curl -sS --max-time 45 -w '\nHTTP %{http_code} in %{time_total}s\n' \
+            https://integrate.api.nvidia.com/v1/chat/completions \
+            -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
+            -H 'Content-Type: application/json' -H 'Accept: application/json' \
+            -d '{"model":"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning","messages":[{"role":"user","content":"Reply with only the JSON object {\"ok\":true}"}],"max_tokens":64,"temperature":0.2,"stream":false,"chat_template_kwargs":{"enable_thinking":false}}' | head -c 2000
+
       - name: Real multimodal end-to-end (fixture images + real video)
         if: steps.creds.outputs.ready == 'true'
         env:
