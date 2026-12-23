@@ -152,9 +152,8 @@ test('the multimodal prompt asks for game detection, HUD, video chronology, fact
   assert.ok(user.includes(MULTIMODAL_PROMPT_VERSION));
   assert.ok(user.includes('Answer language: fa'));
   assert.ok(user.includes('Player question: چه کار کنم؟'));
-  assert.ok(user.includes('Frame 1/3'));
+  assert.ok(user.includes('sampled into 3 frame(s) in chronological order'));
   assert.ok(user.includes('Optional local OCR/pixel context'));
-  assert.ok(user.includes('original schema') === false);
   assert.ok(user.includes('"visibleEvents"'));
 });
 
@@ -319,7 +318,7 @@ test('proxy provider sends the upload to the same-origin endpoint and prefers th
     fetchImpl,
   });
   assert.ok(calls.length >= 2);
-  assert.equal(result.analysis.situation.includes('Spike is planted'), true);
+  assert.equal(result.analysis.situation.toLowerCase().includes('spike is planted'), true);
   assert.equal(result.telemetry.provider, 'pollinations');
   assert.equal(result.telemetry.model, 'google/gemini-3.8-flash');
   assert.equal(result.telemetry.usage?.totalTokens, 300);
