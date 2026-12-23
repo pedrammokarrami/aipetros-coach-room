@@ -301,7 +301,11 @@ export function applyFrameTracking(
     track.seenFrames += 1;
     track.missed = 0;
     track.state = 'active';
-    track.className = detection.className;
+    // A neutral person detection (the HUD ring was not read on this frame)
+    // must not erase a specific role the track already carries.
+    if (detection.className !== 'person' || track.className === 'person') {
+      track.className = detection.className;
+    }
     if (
       confirmFrames <= 1 ||
       track.seenFrames >= confirmFrames ||
