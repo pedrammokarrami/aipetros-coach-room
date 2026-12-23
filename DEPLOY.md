@@ -104,6 +104,9 @@ security headers, IDOR, SSRF, injection containment and 404 handling.
 | `CORS_ORIGINS` | – | extra allowed origins (comma-separated) |
 | `FORCE_HSTS` | `0` | emit HSTS behind TLS proxy |
 | `AIPETROS_DATA_DIR` | `.data` | SQLite data directory |
+| `PETROS_BASE_URL`, `PETROS_API_KEY`, `PETROS_MODEL` | empty, `petros-auto` | Petros Token Pools (the Aigameria AI pool): when set, `/api/chat`, `/api/coach` and the Python coach enrichment ask it first, with Gemini / the free gateway as fallback. Create the site key in the pool's panel at `/admin` |
+| `GEMINI_API_KEY` | empty | Optional Gemini fallback for chat, coach and TTS |
+| `FREE_LLM_BASE_URL`, `FREE_LLM_API_KEY`, `GEMINI_API_KEY` | empty | Backend enrichment fallback when Petros is not configured |
 
 No secret values are required at build or runtime — nothing is hardcoded.
 

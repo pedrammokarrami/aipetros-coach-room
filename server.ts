@@ -50,6 +50,59 @@ function createGeminiClient(apiVersion?: string): GoogleGenAI | null {
   });
 }
 
+// Petros Token Pools: the Aigameria AI pool (OpenAI-compatible). When
+// PETROS_BASE_URL + PETROS_API_KEY are set it answers first, with Gemini as
+// the fallback. Existing sites keep working unchanged without these values.
+const PETROS_BASE = String(process.env.PETROS_BASE_URL || '').trim().replace(/\/+$/, '');
+const PETROS_KEY = String(process.env.PETROS_API_KEY || '').trim();
+const PETROS_MODEL = String(process.env.PETROS_MODEL || 'petros-auto').trim() || 'petros-auto';
+
+function petrosEnabled(): boolean {
+  return Boolean(PETROS_BASE && PETROS_KEY);
+}
+
+function petrosEndpoint(): string {
+  if (/\/chat\/completions$/i.test(PETROS_BASE)) return PETROS_BASE;
+  if (/\/v1$/i.test(PETROS_BASE)) return `${PETROS_BASE}/chat/completions`;
+  return `${PETROS_BASE}/v1/chat/completions`;
+}
+
+async function petrosChat(options: {
+  system: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  maxTokens?: number;
+  temperature?: number;
+}): Promise<string> {
+  const response = await fetch(petrosEndpoint(), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${PETROS_KEY}`,
+    },
+    body: JSON.stringify({
+      model: PETROS_MODEL,
+      messages: [{ role: 'system', content: options.system }, ...options.messages],
+      temperature: options.temperature ?? 0.4,
+      max_tokens: options.maxTokens ?? 512,
+    }),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`Petros Token Pools answered ${response.status}: ${text.slice(0, 200)}`);
+  }
+  let payload: { choices?: Array<{ message?: { content?: unknown } }> };
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error('Petros Token Pools answered without JSON.');
+  }
+  const content = payload?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new Error('Petros Token Pools answered without text.');
+  }
+  return content.trim();
+}
+
 function isRtlScript(text: string): 'fa' | 'ar' | null {
   const arabicScript = text.match(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g);
   if (!arabicScript || arabicScript.length === 0) return null;
@@ -231,14 +284,6 @@ async function startServer() {
       const detectedRtl = isRtlScript(rawMessage);
       const requestedLang = typeof req.body?.targetLang === 'string' ? req.body.targetLang : 'en';
       const preferredLang = detectedRtl || (requestedLang !== 'en' ? requestedLang : 'en');
-      const ai = createGeminiClient();
-      if (!ai) {
-        const reply =
-          preferredLang === 'fa'
-            ? `متوجه شدم: «${rawMessage.slice(0, 60)}». برای اجرای دقیق‌تر، قدم بعدی را با تمرکز بر زمان‌بندی و زاویه حرکت شروع می‌کنیم.`
-            : `Got it — for "${rawMessage.slice(0, 60)}", lock your primary angle first, keep your timing steady, and execute on the opening window.`;
-        return res.json({ reply, lang: preferredLang, dir: preferredLang === 'fa' || preferredLang === 'ar' ? 'rtl' : 'ltr' });
-      }
       const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
       const history: ChatHistoryItem[] = rawHistory
         .slice(-10)
@@ -261,17 +306,50 @@ async function startServer() {
             ? 'Respond naturally in fluent modern Persian (RTL).'
             : 'Respond naturally in crisp English.',
         ].join(' ');
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: [
-          ...history.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
-          { role: 'user' as const, parts: [{ text: rawMessage }] },
-        ],
-        config: { systemInstruction, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
-      });
-      const responseText = (response.text ?? '').replace(/[*_`#]/g, '').trim();
+      let responseText = '';
+      let provider = 'fallback';
+      if (petrosEnabled()) {
+        try {
+          responseText = await petrosChat({
+            system: systemInstruction,
+            messages: [
+              ...history.map((t) => ({
+                role: (t.role === 'model' ? 'assistant' : 'user') as 'user' | 'assistant',
+                content: t.text,
+              })),
+              { role: 'user' as const, content: rawMessage },
+            ],
+            maxTokens: 320,
+            temperature: 0.5,
+          });
+          provider = 'petros';
+        } catch (petrosError) {
+          if (!createGeminiClient()) throw petrosError;
+        }
+      }
+      if (!responseText) {
+        const ai = createGeminiClient();
+        if (!ai) {
+          const reply =
+            preferredLang === 'fa'
+              ? `متوجه شدم: «${rawMessage.slice(0, 60)}». برای اجرای دقیق‌تر، قدم بعدی را با تمرکز بر زمان‌بندی و زاویه حرکت شروع می‌کنیم.`
+              : `Got it — for "${rawMessage.slice(0, 60)}", lock your primary angle first, keep your timing steady, and execute on the opening window.`;
+          return res.json({ reply, lang: preferredLang, dir: preferredLang === 'fa' || preferredLang === 'ar' ? 'rtl' : 'ltr', provider });
+        }
+        const response = await ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: [
+            ...history.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
+            { role: 'user' as const, parts: [{ text: rawMessage }] },
+          ],
+          config: { systemInstruction, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+        });
+        responseText = response.text ?? '';
+        provider = 'gemini';
+      }
+      responseText = responseText.replace(/[*_`#]/g, '').trim();
       const replyLang = isRtlScript(responseText) ?? preferredLang;
-      return res.json({ reply: responseText, lang: replyLang, dir: replyLang === 'fa' || replyLang === 'ar' ? 'rtl' : 'ltr' });
+      return res.json({ reply: responseText, lang: replyLang, dir: replyLang === 'fa' || replyLang === 'ar' ? 'rtl' : 'ltr', provider });
     } catch (err) {
       return res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to generate reply.' });
     }
@@ -347,24 +425,44 @@ async function startServer() {
       return res.status(400).json({ ok: false, error: 'A tactical prompt is required.' });
     }
     const lang = language === 'fa' ? 'fa' : 'en';
-    const ai = createGeminiClient();
-    if (!ai) {
-      const reply =
-        lang === 'fa'
-          ? `برای ${String(skillTitle ?? 'مهارت فعال')}: ابتدا زاویه امن را تثبیت کنید و سپس با هماهنگی تیم حرکت بعدی را اجرا کنید.`
-          : `For ${String(skillTitle ?? 'this skill')}: stabilize your primary angle first, sync utility timing, and trade immediately with your teammate.`;
-      return res.json({ ok: true, reply, gameId, language: lang });
-    }
+    const systemInstruction = `You are AVA, tactical coach for ${String(gameName ?? gameId ?? 'Game')} (${String(skillTitle ?? '')}). ${lang === 'fa' ? 'Respond in Persian.' : 'Respond in English.'} Keep it under 75 words.`;
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt.trim(),
-        config: {
-          systemInstruction: `You are AVA, tactical coach for ${String(gameName ?? gameId ?? 'Game')} (${String(skillTitle ?? '')}). ${lang === 'fa' ? 'Respond in Persian.' : 'Respond in English.'} Keep it under 75 words.`,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-      return res.json({ ok: true, reply: response.text?.trim() || '', gameId, language: lang });
+      let reply = '';
+      let provider = 'fallback';
+      if (petrosEnabled()) {
+        try {
+          reply = await petrosChat({
+            system: systemInstruction,
+            messages: [{ role: 'user', content: prompt.trim() }],
+            maxTokens: 220,
+            temperature: 0.3,
+          });
+          provider = 'petros';
+        } catch (petrosError) {
+          if (!createGeminiClient()) throw petrosError;
+        }
+      }
+      if (!reply) {
+        const ai = createGeminiClient();
+        if (!ai) {
+          reply =
+            lang === 'fa'
+              ? `برای ${String(skillTitle ?? 'مهارت فعال')}: ابتدا زاویه امن را تثبیت کنید و سپس با هماهنگی تیم حرکت بعدی را اجرا کنید.`
+              : `For ${String(skillTitle ?? 'this skill')}: stabilize your primary angle first, sync utility timing, and trade immediately with your teammate.`;
+          return res.json({ ok: true, reply, gameId, language: lang, provider });
+        }
+        const response = await ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: prompt.trim(),
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+        reply = response.text?.trim() || '';
+        provider = 'gemini';
+      }
+      return res.json({ ok: true, reply, gameId, language: lang, provider });
     } catch (error) {
       return res.status(502).json({ ok: false, error: error instanceof Error ? error.message : 'Coach unavailable.' });
     }

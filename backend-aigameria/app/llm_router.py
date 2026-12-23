@@ -1,5 +1,6 @@
-"""Unified AI Router with zero-cost Local OpenAI-Compatible Gateway primary lane
-and automatic Gemini API secondary fallback + strict JSON schema validation.
+"""Unified AI Router: Petros Token Pools (the Aigameria AI pool) primary lane,
+zero-cost Local OpenAI-Compatible Gateway second, automatic Gemini API
+fallback + strict JSON schema validation.
 """
 from __future__ import annotations
 
@@ -210,13 +211,47 @@ def generate_json(
     max_free_models: int = 6,
     http_open: Callable[..., Any] = urllib.request.urlopen,
 ) -> dict[str, Any]:
-    """Generates validated JSON via Free Gateway (Primary) -> Gemini API (Secondary Fallback)."""
+    """Generates validated JSON via Petros Token Pools (Primary) -> Free Gateway -> Gemini."""
     load_env_into_os()
+    petros_base = os.environ.get("PETROS_BASE_URL", "").strip().rstrip("/")
+    petros_key = os.environ.get("PETROS_API_KEY", "").strip()
+    petros_model = os.environ.get("PETROS_MODEL", "petros-auto").strip() or "petros-auto"
+    if petros_base.endswith("/chat/completions"):
+        petros_base = petros_base[: -len("/chat/completions")]
+    elif petros_base and not petros_base.endswith("/v1"):
+        petros_base = petros_base + "/v1"
     free_base = os.environ.get("FREE_LLM_BASE_URL", "").strip()
     free_key = os.environ.get("FREE_LLM_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
     errors: list[str] = []
+
+    if provider in ("petros", "free-gateway", "auto") and petros_base and petros_key:
+        for attempt in range(2):
+            try:
+                data = _call_openai_gateway(
+                    prompt,
+                    base_url=petros_base,
+                    api_key=petros_key,
+                    model=petros_model,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                    http_open=http_open,
+                    required_keys=required_keys,
+                )
+                data.setdefault("_llm_meta", {"provider": "petros", "model": petros_model})
+                return data
+            except urllib.error.HTTPError as he:
+                errors.append(f"petros: HTTP {he.code}")
+                if he.code in (429, 503) and attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                break
+            except Exception as exc:
+                errors.append(f"petros: {exc}")
+                break
 
     if provider in ("free-gateway", "auto") and free_base:
         models = discover_free_models(free_base, free_key, http_open=http_open)[:max_free_models]
@@ -262,5 +297,5 @@ def generate_json(
 
     raise RuntimeError(
         "All LLM providers failed or are unconfigured. "
-        + ("Errors: " + "; ".join(errors[:6]) if errors else "No FREE_LLM_BASE_URL or GEMINI_API_KEY set.")
+        + ("Errors: " + "; ".join(errors[:6]) if errors else "No PETROS_BASE_URL, FREE_LLM_BASE_URL or GEMINI_API_KEY set.")
     )

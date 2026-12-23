@@ -23,6 +23,39 @@ class _FakeResponse:
         return False
 
 
+@pytest.fixture(autouse=True)
+def _no_petros_env(monkeypatch):
+    monkeypatch.setattr(llm_router, "load_env_into_os", lambda: None)
+    for name in ("PETROS_BASE_URL", "PETROS_API_KEY", "PETROS_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_llm_router_prefers_petros_pool(monkeypatch):
+    monkeypatch.setenv("PETROS_BASE_URL", "http://127.0.0.1:8099")
+    monkeypatch.setenv("PETROS_API_KEY", "pk_live_test")
+    monkeypatch.setenv("FREE_LLM_BASE_URL", "http://127.0.0.1:18900/v1")
+    monkeypatch.setenv("FREE_LLM_API_KEY", "test-token")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
+
+    calls: list[tuple[str, dict]] = []
+
+    def fake_open(req, timeout=10):
+        url = req.full_url
+        body = json.loads(req.data.decode("utf-8")) if req.data else {}
+        calls.append((url, body))
+        return _FakeResponse(
+            {"choices": [{"message": {"content": '{"records":[{"layer":"tactics","title":"Petros","body":"ok"}]}'}}]}
+        )
+
+    res = llm_router.generate_json("Test prompt", required_keys=["records"], http_open=fake_open)
+    assert res["records"][0]["title"] == "Petros"
+    assert res["_llm_meta"]["provider"] == "petros"
+    assert res["_llm_meta"]["model"] == "petros-auto"
+    assert calls[0][0] == "http://127.0.0.1:8099/v1/chat/completions"
+    assert calls[0][1]["model"] == "petros-auto"
+    assert len(calls) == 1
+
+
 def test_llm_router_primary_free_gateway_and_fallback(monkeypatch):
     monkeypatch.setenv("FREE_LLM_BASE_URL", "http://127.0.0.1:18900/v1")
     monkeypatch.setenv("FREE_LLM_API_KEY", "test-token")
