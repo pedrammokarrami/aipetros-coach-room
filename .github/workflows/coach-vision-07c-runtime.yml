@@ -90,10 +90,10 @@ jobs:
           done
           echo 'the built bundle carries the 07C runtime markers'
 
-      - name: Install Playwright browsers (Chromium, Firefox, WebKit)
+      - name: Install the Mission 07B Playwright/Chromium for fixtures and the benchmark
         run: |
-          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.66.1
-          npx playwright install --with-deps chromium firefox webkit
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
 
       - name: Serve the built app
         run: |
@@ -122,6 +122,12 @@ jobs:
           timeout 300 node scripts/coach-vision-fixtures.cjs
           mkdir -p vision-report/07b
           timeout 300 node scripts/coach-vision-07b-fixtures.cjs
+
+      - name: Install Playwright 1.66 browsers for the emulated device matrix
+        run: |
+          rm -rf node_modules/@playwright node_modules/playwright node_modules/playwright-core
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.66.1
+          npx playwright install --with-deps chromium firefox webkit
 
       - name: Mission 07C device matrix (browser emulation)
         id: devices_07c
