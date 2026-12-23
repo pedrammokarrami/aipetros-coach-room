@@ -94,3 +94,11 @@ jobs:
         env:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p vision-report/probe-07b && timeout 600 node scripts/sports-probe.cjs
+
+      - name: Keep the probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-07b-evidence
+          path: vision-report/probe-07b
+          if-no-files-found: warn

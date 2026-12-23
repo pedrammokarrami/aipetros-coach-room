@@ -142,6 +142,27 @@ async function main() {
       { models: MODELS, frames, photos, scriptUrl: SCRIPT_URL },
     );
     console.log(`PROBE raw done error=${raw.error} memoryMb=${raw.memoryMb}`);
+    for (const model of raw.results || []) {
+      if (model.error) {
+        console.log(`PROBE raw ${model.model} ERROR ${model.error}`);
+        continue;
+      }
+      console.log(`PROBE raw ${model.model} loadMs=${model.loadMs}`);
+      for (const output of model.outputs || []) {
+        if (output.error) {
+          console.log(`PROBE raw ${model.model} ${output.id} ERROR=${output.error}`);
+          continue;
+        }
+        console.log(
+          `PROBE raw ${model.model} ${output.id} ms=${output.ms} count=${output.count} ${JSON.stringify(
+            (output.list || []).map(
+              (entry) =>
+                `${entry.label}:${entry.score}@${entry.box ? `${entry.box.xmin},${entry.box.ymin},${entry.box.xmax},${entry.box.ymax}` : '-'}`,
+            ),
+          )}`,
+        );
+      }
+    }
     fs.writeFileSync(
       path.join(REPORT_ROOT, 'probe-07b', 'probe-07b.json'),
       JSON.stringify(raw, null, 2),
