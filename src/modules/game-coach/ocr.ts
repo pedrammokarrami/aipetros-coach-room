@@ -198,6 +198,44 @@ function timed(ms: number): Promise<null> {
   });
 }
 
+/**
+ * Tesseract's own binarisation can drop coloured HUD text (a green goal line
+ * on a dark background falls below the threshold set by a white title). This
+ * makes a copy with bright text black and the dark HUD background white, so
+ * every HUD colour reaches the OCR at full contrast. The layout, sizes and
+ * therefore the boxes are unchanged; the original canvas is not modified.
+ */
+function prepareForOcr(canvas: HTMLCanvasElement): HTMLCanvasElement {
+  try {
+    const width = canvas.width;
+    const height = canvas.height;
+    if (!width || !height) return canvas;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return canvas;
+    const image = ctx.getImageData(0, 0, width, height);
+    const copy = document.createElement('canvas');
+    copy.width = width;
+    copy.height = height;
+    const target = copy.getContext('2d');
+    if (!target) return canvas;
+    const out = target.createImageData(width, height);
+    const data = image.data;
+    const result = out.data;
+    for (let i = 0; i + 3 < data.length; i += 4) {
+      const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const value = luma >= 80 ? 0 : 255;
+      result[i] = value;
+      result[i + 1] = value;
+      result[i + 2] = value;
+      result[i + 3] = 255;
+    }
+    target.putImageData(out, 0, 0);
+    return copy;
+  } catch {
+    return canvas;
+  }
+}
+
 async function tesseractOcr(
   canvas: HTMLCanvasElement,
   width: number,
@@ -206,6 +244,7 @@ async function tesseractOcr(
 ): Promise<OcrLine[]> {
   const tesseract = await loadTesseract();
   if (!tesseract || typeof tesseract.createWorker !== 'function') return [];
+  const prepared = prepareForOcr(canvas);
   const base = String(language || 'en').toLowerCase().split(/[-_]/)[0];
   const preferred = LANGUAGE_CODES[base] || 'eng';
   const attempts = preferred === 'eng' ? ['eng'] : ['eng', preferred];
@@ -243,7 +282,7 @@ async function tesseractOcr(
       let result: Awaited<ReturnType<TesseractWorker['recognize']>> | null = null;
       try {
         result = await Promise.race([
-          activeWorker.recognize(canvas),
+          activeWorker.recognize(prepared),
           new Promise<null>((resolve) => {
             window.setTimeout(() => {
               stopLate();

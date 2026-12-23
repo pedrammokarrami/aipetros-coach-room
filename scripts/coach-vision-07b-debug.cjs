@@ -76,51 +76,9 @@ async function main() {
         const app = appFrames[index];
         const gt = frames[index];
         const result = app.result || {};
+        const decision = app.decision || {};
         console.log(
-          JSON.stringify(
-            {
-              id: gt.id,
-              status: result.status,
-              profile: result.profile && {
-                profile: result.profile.profile,
-                fallback: result.profile.fallback,
-                reason: result.profile.reason,
-                evidence: (result.profile.evidence || []).map((entry) => `${entry.source}:${entry.detail}`),
-              },
-              secondary: result.secondary,
-              ocrLines: (app.ocrLines || []).map((line) => `${line.confidence}:${line.text}`),
-              detections: (result.detections || []).map((det) => ({
-                className: det.className,
-                cocoClass: det.cocoClass,
-                confidence: det.confidence,
-                verified: det.verified,
-                marker: det.marker,
-                trackId: det.trackId,
-                model: det.model,
-                box: det.box,
-              })),
-              changes: (result.changes || []).map((change) => `${change.kind}:${change.subject}:${change.confidence}`),
-              events: (result.events || []).map((event) => `${event.kind}:${event.status}:${event.subject}`),
-              sports: result.sports && {
-                ballVisible: result.sports.ballVisible,
-                ballMoved: result.sports.ballMoved,
-                players: result.sports.players,
-                teammates: result.sports.teammates,
-                opponents: result.sports.opponents,
-                possession: result.sports.possession,
-                scoringCandidate: result.sports.scoringCandidate,
-              },
-              fields: (app.after && app.after.fields ? app.after.fields : []).map(
-                (field) => `${field.key}=${field.value} [${field.source},${field.confidence}]`,
-              ),
-              metrics: app.after && app.after.metrics,
-              decision: app.decision,
-              planText: app.decision ? planText(app.decision) : '',
-              beforeDecision: app.beforeDecision && app.beforeDecision.ruleIds,
-            },
-            null,
-            2,
-          ),
+          `FRAME ${gt.id} status=${result.status} profile=${result.profile && result.profile.profile}${result.profile && result.profile.fallback ? '/fallback' : ''} secondary=${result.secondary && result.secondary.status} ocr=${JSON.stringify((app.ocrLines || []).map((line) => line.text))} fields=${JSON.stringify((app.after && app.after.fields ? app.after.fields : []).map((field) => `${field.key}=${field.value}`))} detections=${JSON.stringify((result.detections || []).map((det) => `${det.className}:${det.cocoClass}:${Math.round(det.confidence * 100)}:${det.verified ? 'v' : '-'}:${det.marker || ''}:${det.trackId || '-'}:${det.model}`))} changes=${JSON.stringify((result.changes || []).map((change) => `${change.kind}:${change.subject}`))} events=${JSON.stringify((result.events || []).map((event) => `${event.kind}:${event.status}:${event.subject}`))} rules=${JSON.stringify(decision.ruleIds || [])} action=${JSON.stringify(decision.action || '')} priorities=${JSON.stringify(decision.priorities || [])} risks=${JSON.stringify(decision.risks || [])} planHasGoal=${decision ? planText(decision).includes('goal 1 - 0') : false} sports=${JSON.stringify(result.sports && { ballVisible: result.sports.ballVisible, ballMoved: result.sports.ballMoved, players: result.sports.players, teammates: result.sports.teammates, opponents: result.sports.opponents, possession: result.sports.possession && `${result.sports.possession.team}:${result.sports.possession.confidence}`, scoringCandidate: result.sports.scoringCandidate })}`,
         );
       }
     }
