@@ -76,6 +76,19 @@ function clip(value: string, max: number): string {
   return `${text.slice(0, Math.max(1, max - 1)).trim()}…`;
 }
 
+/**
+ * Normalises OCR spacing in an objective line read from the HUD: a letter
+ * glued to a digit gets a space, and a digit-dash-digit score gets spaces
+ * ("GOAL1-0" → "GOAL 1 - 0"). Words are not rewritten or invented.
+ */
+export function normalizeObjectiveText(value: string): string {
+  let text = clean(value);
+  text = text.replace(/([A-Za-z])(\d)/g, '$1 $2');
+  text = text.replace(/(\d)([A-Za-z])/g, '$1 $2');
+  text = text.replace(/(\d)\s*[-–—]\s*(\d)/g, '$1 - $2');
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(1, value));
@@ -275,7 +288,7 @@ export function readGameState(
 
       const score = parseScore(text);
       if (score) {
-        push('score', score.raw, confidence, 'ocr', box);
+        push('score', normalizeObjectiveText(score.raw), confidence, 'ocr', box);
         if (!metrics.score) metrics.score = { left: score.left, right: score.right };
       }
 
@@ -298,15 +311,26 @@ export function readGameState(
     }
 
     if (read.objectiveText) {
-      const objective = clean(read.objectiveText);
-      const sourceLine = read.ocr.lines.find((line) =>
-        clean(line.text).toLowerCase().includes(objective.toLowerCase()),
+      const rawObjective = clean(read.objectiveText);
+      const objective = normalizeObjectiveText(read.objectiveText);
+      const sourceLine = read.ocr.lines.find((line) => {
+        const text = clean(line.text).toLowerCase();
+        return (
+          text.includes(rawObjective.toLowerCase()) ||
+          normalizeObjectiveText(line.text).toLowerCase().includes(objective.toLowerCase())
+        );
+      });
+      push(
+        'objective',
+        objective,
+        sourceLine?.confidence ?? 0.6,
+        'ocr',
+        sourceLine?.box || undefined,
       );
-      push('objective', objective, sourceLine?.confidence ?? 0.6, 'ocr', sourceLine?.box || undefined);
     }
   } else if (read && read.objectiveText) {
     // OCR unavailable: an objective is only kept when the page read it.
-    push('objective', read.objectiveText, 0.6, 'ocr');
+    push('objective', normalizeObjectiveText(read.objectiveText), 0.6, 'ocr');
   }
 
   const status = clean([healthStatus(metrics, match.game), ammoStatus(metrics)].filter(Boolean).join('; '));
@@ -346,6 +370,10 @@ export function readGameState(
       changes: vision.changes,
       frameDiff: vision.frameDiff,
       sceneChange: vision.sceneChange,
+      profile: vision.profile,
+      events: vision.events,
+      sports: vision.sports,
+      secondary: vision.secondary,
     };
     if (vision.status === 'ready') {
       const vFields = visionStateFields({

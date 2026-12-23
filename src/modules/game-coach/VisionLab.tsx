@@ -19,8 +19,11 @@ import { readScreenshotFile, reclassifyScreenshot, releaseScreenshot } from './s
 import { readGameState } from './state';
 import { planTactics } from './tactics';
 import type { TacticalPlan } from './tactics';
+import { GENRE_PROFILES, selectGenreProfile } from './profiles';
 import type {
   GameState,
+  GenreProfileKey,
+  ProfileSelection,
   Rect,
   SceneChangeEvent,
   ScreenshotRead,
@@ -40,6 +43,7 @@ import {
   VISION_MODEL_SIZE_MB,
   isReliableDetection,
   readVisualFrame,
+  setActiveGenreProfile,
   setVisionConfig,
   visionLastError,
 } from './vision';
@@ -87,6 +91,11 @@ interface StateSnapshot {
   visionMemoryMb: number | null;
   sceneChange: boolean;
   frameDiff: number;
+  profile: string;
+  profileConfidence: number;
+  profileFallback: boolean;
+  events: number;
+  secondaryStatus: string;
 }
 
 interface FrameOutcome {
@@ -131,6 +140,11 @@ function snapshotState(state: GameState): StateSnapshot {
     visionMemoryMb: state.vision?.memoryMb ?? null,
     sceneChange: Boolean(state.vision?.sceneChange),
     frameDiff: state.vision?.frameDiff ?? 0,
+    profile: state.vision?.profile?.profile || 'none',
+    profileConfidence: state.vision?.profile?.confidence ?? 0,
+    profileFallback: Boolean(state.vision?.profile?.fallback),
+    events: (state.vision?.events || []).length,
+    secondaryStatus: state.vision?.secondary?.status || 'none',
   };
 }
 
@@ -198,6 +212,8 @@ export default function VisionLab() {
   const [iouThreshold, setIouThreshold] = useState(String(NMS_IOU));
   const [reliableConfidence, setReliableConfidence] = useState(String(RELIABLE_CONFIDENCE));
   const [confirmFrames, setConfirmFrames] = useState(String(CONFIRM_FRAMES));
+  const [profileOverride, setProfileOverride] = useState('auto');
+  const [secondaryEnabled, setSecondaryEnabled] = useState('on');
   const [busy, setBusy] = useState(false);
   const [outcomes, setOutcomes] = useState<FrameOutcome[]>([]);
   const [currentIndex, setCurrentIndex] = useState(-1);
@@ -205,6 +221,8 @@ export default function VisionLab() {
   const iouRef = useRef(String(NMS_IOU));
   const reliableRef = useRef(String(RELIABLE_CONFIDENCE));
   const confirmRef = useRef(String(CONFIRM_FRAMES));
+  const profileRef = useRef('auto');
+  const secondaryRef = useRef('on');
   const runRef = useRef(0);
   const previewsRef = useRef<string[]>([]);
 
@@ -241,10 +259,20 @@ export default function VisionLab() {
     const collected: FrameOutcome[] = [];
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const forceProfile = profileRef.current as GenreProfileKey | 'auto';
+    const secondaryOn = secondaryRef.current !== 'off';
     let previousTracks: VisionTrack[] = [];
     let previousPixels: Uint8ClampedArray | null = null;
     let previousWidth = 0;
     let previousHeight = 0;
+    let previousMetrics: {
+      health: number | null;
+      ammo: number | null;
+      reserve: number | null;
+      fuel: number | null;
+      gold: number | null;
+      level: number | null;
+    } | null = null;
     for (let index = 0; index < selected.length; index += 1) {
       if (runRef.current !== run) break;
       const file = selected[index];
@@ -282,11 +310,44 @@ export default function VisionLab() {
           gameMatch: match,
           language: FRAME_LANGUAGE,
         });
+        const ocrLineInputs = read
+          ? read.ocr.lines.map((line) => ({ text: line.text, confidence: line.confidence }))
+          : [];
+        let selection: ProfileSelection = selectGenreProfile({
+          game: match.game,
+          ocrLines: ocrLineInputs.map((line) => line.text),
+        });
+        if (forceProfile !== 'auto' && GENRE_PROFILES[forceProfile]) {
+          const forced = GENRE_PROFILES[forceProfile];
+          selection = {
+            ...selection,
+            profile: forceProfile,
+            label: forced.label,
+            labelFa: forced.labelFa,
+            confidence: 1,
+            reason: `profile selected by the visitor: ${forceProfile}`,
+            fallback: forceProfile === 'generic',
+          };
+        }
+        setActiveGenreProfile(selection.profile);
+        const metricsInput = {
+          health: before.metrics.health?.current ?? null,
+          ammo: before.metrics.ammo?.current ?? null,
+          reserve: before.metrics.ammo?.reserve ?? null,
+          fuel: before.metrics.counters['fuel'] ?? null,
+          gold: before.metrics.counters['gold'] ?? null,
+          level: before.metrics.counters['level'] ?? null,
+        };
         const visual = await readVisualFrame({
           canvas,
           frameIndex: index,
           timestamp,
-          threshold: limit,
+          threshold: limit === DEFAULT_THRESHOLD ? undefined : limit,
+          profile: selection,
+          secondaryEnabled: secondaryOn,
+          ocrLines: ocrLineInputs,
+          metrics: metricsInput,
+          previousMetrics,
           previousTracks,
           previousPixels,
           previousWidth,
@@ -296,6 +357,7 @@ export default function VisionLab() {
         previousPixels = visual.pixels;
         previousWidth = canvas.width;
         previousHeight = canvas.height;
+        previousMetrics = metricsInput;
         const after = readGameState(read, match, visual.result);
         const plan = planTactics({
           state: after,
@@ -303,9 +365,7 @@ export default function VisionLab() {
           gameMatch: match,
           language: FRAME_LANGUAGE,
         });
-        const ocrLines = read
-          ? read.ocr.lines.map((line) => ({ text: line.text, confidence: line.confidence }))
-          : [];
+        const ocrLines = ocrLineInputs;
         const previewUrl = URL.createObjectURL(file);
         previewsRef.current.push(previewUrl);
         if (read) releaseScreenshot(read);
@@ -502,6 +562,40 @@ export default function VisionLab() {
                 }}
               />
             </label>
+            <label className="flex w-40 flex-col gap-1 text-[11px] font-bold tracking-[0.12em] text-slate-400 uppercase">
+              Profile
+              <select
+                data-testid="vision-profile"
+                value={profileOverride}
+                className="w-full rounded-lg border border-white/10 bg-[#060c15] px-2 py-2 text-xs font-normal tracking-normal text-slate-200 normal-case"
+                onChange={(event) => {
+                  setProfileOverride(event.target.value);
+                  profileRef.current = event.target.value;
+                }}
+              >
+                <option value="auto">auto (from evidence)</option>
+                {(Object.keys(GENRE_PROFILES) as GenreProfileKey[]).map((key) => (
+                  <option key={key} value={key}>
+                    {GENRE_PROFILES[key].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex w-32 flex-col gap-1 text-[11px] font-bold tracking-[0.12em] text-slate-400 uppercase">
+              Specialized
+              <select
+                data-testid="vision-specialized"
+                value={secondaryEnabled}
+                className="w-full rounded-lg border border-white/10 bg-[#060c15] px-2 py-2 text-xs font-normal tracking-normal text-slate-200 normal-case"
+                onChange={(event) => {
+                  setSecondaryEnabled(event.target.value);
+                  secondaryRef.current = event.target.value;
+                }}
+              >
+                <option value="on">on</option>
+                <option value="off">off</option>
+              </select>
+            </label>
             <button
               type="button"
               data-testid="vision-run"
@@ -528,6 +622,10 @@ export default function VisionLab() {
               data-raw={last?.result.rawCount ?? ''}
               data-suppressed={last?.result.suppressedCount ?? ''}
               data-nms-iou={iouThreshold}
+              data-profile={last?.result.profile?.profile || 'none'}
+              data-secondary={last?.result.secondary?.status || 'none'}
+              data-total-latency={last?.result.totalLatencyMs ?? ''}
+              data-events={(last?.result.events || []).length}
               className={
                 status === 'ready'
                   ? 'rounded-full border border-emerald-400/40 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-200'
@@ -764,6 +862,110 @@ export default function VisionLab() {
             <p className="text-[11px] text-slate-500">No change was measured on this frame.</p>
           ) : null}
         </section>
+
+        {last ? (
+          <section className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0a1320]/90 p-4">
+            <h2 className="text-sm font-black tracking-[0.08em] text-slate-200 uppercase">
+              Genre profile & tactical events
+            </h2>
+            <p
+              data-testid="vision-profile-badge"
+              data-profile={last.result.profile?.profile || 'none'}
+              data-confidence={last.result.profile?.confidence ?? 0}
+              data-fallback={String(Boolean(last.result.profile?.fallback))}
+              className="rounded-xl border border-violet-400/25 bg-violet-500/[0.06] p-3 text-xs leading-5 text-violet-50"
+            >
+              {last.result.profile
+                ? `${last.result.profile.label} · confidence ${Math.round(last.result.profile.confidence * 100)}%${last.result.profile.fallback ? ' · fallback' : ''} — ${last.result.profile.reason}`
+                : 'no genre profile was selected'}
+            </p>
+            {(last.result.profile?.evidence || []).length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {(last.result.profile?.evidence || []).map((signal, index) => (
+                  <span
+                    key={`profile-signal-${index}`}
+                    data-testid="vision-profile-signal"
+                    data-source={signal.source}
+                    data-score={signal.score}
+                    className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[10px] text-slate-300"
+                  >
+                    {signal.source}: {signal.detail} (+{signal.score})
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {last.result.secondary ? (
+              <p
+                data-testid="vision-secondary"
+                data-status={last.result.secondary.status}
+                data-model={last.result.secondary.label}
+                className="text-[11px] text-slate-400"
+              >
+                specialized detector {last.result.secondary.label} ({last.result.secondary.license}):{' '}
+                {last.result.secondary.status}
+                {last.result.secondary.accepted !== undefined
+                  ? ` · accepted ${last.result.secondary.accepted}/${last.result.secondary.detections}`
+                  : ''}
+                {last.result.secondary.error ? ` · ${last.result.secondary.error}` : ''}
+              </p>
+            ) : null}
+            <ul data-testid="vision-events" className="flex flex-col gap-1.5">
+              {(last.result.events || []).map((event) => (
+                <li
+                  key={event.id}
+                  data-testid="vision-event"
+                  data-kind={event.kind}
+                  data-status={event.status}
+                  data-source={event.source}
+                  data-confidence={event.confidence}
+                  data-frame={event.frameIndex}
+                  className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="font-semibold text-slate-200">{event.kind}</span>{' '}
+                  <span className="text-slate-400">{event.subject}</span>{' '}
+                  <span className="text-slate-500">
+                    · {event.status} · {Math.round(event.confidence * 100)}% · {event.source}
+                  </span>
+                  <span className="block text-[10px] text-slate-500">{event.detail}</span>
+                </li>
+              ))}
+            </ul>
+            {(last.result.events || []).length === 0 ? (
+              <p className="text-[11px] text-slate-500">No tactical event was recognized on this frame.</p>
+            ) : null}
+            {last.result.sports ? (
+              <div
+                data-testid="vision-sports"
+                data-ball-visible={String(last.result.sports.ballVisible)}
+                data-ball-moved={String(last.result.sports.ballMoved)}
+                data-possession={
+                  last.result.sports.possession
+                    ? `${last.result.sports.possession.team}:${last.result.sports.possession.confidence}`
+                    : 'none'
+                }
+                data-scoring-candidate={String(last.result.sports.scoringCandidate)}
+                className="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.05] p-3 text-[11px] leading-5 text-emerald-50"
+              >
+                <p>
+                  ball: {last.result.sports.ballVisible ? 'visible' : 'not detected'}
+                  {last.result.sports.ballTrackId ? ` (${last.result.sports.ballTrackId})` : ''} · moved:{' '}
+                  {last.result.sports.ballMoved ? 'yes' : 'no'} · players {last.result.sports.players} ·
+                  teammates {last.result.sports.teammates} · opponents {last.result.sports.opponents}
+                </p>
+                <p>
+                  possession candidate:{' '}
+                  {last.result.sports.possession
+                    ? `${last.result.sports.possession.team} (${Math.round(last.result.sports.possession.confidence * 100)}%) — ${last.result.sports.possession.evidence}`
+                    : 'none'}
+                </p>
+                <p>
+                  scoring candidate: {last.result.sports.scoringCandidate ? 'yes' : 'no'} · goal zone:{' '}
+                  {last.result.sports.goalZone} · field boundary: {last.result.sports.fieldBoundary}
+                </p>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
 
         <section className="grid gap-4 lg:grid-cols-2">
           <div className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-[#0a1320]/90 p-4">

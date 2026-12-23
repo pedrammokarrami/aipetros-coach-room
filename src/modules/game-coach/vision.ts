@@ -18,8 +18,13 @@
  */
 import type {
   GameStateField,
+  GenreProfileKey,
+  ProfileSelection,
   Rect,
   SceneChangeEvent,
+  SecondaryModelRead,
+  SportsSummary,
+  TacticalEvent,
   VisionClass,
   VisionDetection,
   VisionFrameResult,
@@ -38,11 +43,18 @@ import {
   rectIou,
   regionDifference as regionDiffRgba,
 } from './tracking';
+import { GENRE_PROFILES, profileConfig, selectGenreProfile } from './profiles';
+import { buildTacticalEvents } from './events';
+import { readSportsScene } from './sports';
 
 export const VISION_MODEL_ID = 'onnx-community/rtdetr_v2_r18vd-ONNX';
 export const VISION_MODEL_LABEL = 'rtdetr-v2-r18vd-int8';
 export const VISION_MODEL_LICENSE = 'Apache-2.0';
 export const VISION_MODEL_SIZE_MB = 21;
+export const SECONDARY_MODEL_ID = 'Xenova/yolos-tiny';
+export const SECONDARY_MODEL_LABEL = 'yolos-tiny-int8';
+export const SECONDARY_MODEL_LICENSE = 'Apache-2.0';
+export const SECONDARY_MODEL_BYTES = 9_661_148;
 export const VISION_SCRIPT_URL =
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
 export const VISION_WASM_PATH =
@@ -132,6 +144,20 @@ export function getVisionConfig(): VisionConfig {
 export function resetVisionConfig(): VisionConfig {
   activeConfig = { ...DEFAULT_VISION_CONFIG };
   return { ...activeConfig };
+}
+
+let activeProfileKey: GenreProfileKey = 'generic';
+
+export function setActiveGenreProfile(key: GenreProfileKey): void {
+  activeProfileKey = GENRE_PROFILES[key] ? key : 'generic';
+}
+
+export function getActiveGenreProfile(): GenreProfileKey {
+  return activeProfileKey;
+}
+
+export function resetActiveGenreProfile(): void {
+  activeProfileKey = 'generic';
 }
 
 export type MarkerName =
@@ -247,8 +273,10 @@ export function sampleMarkerFromPixels(
 export function resolveGameClass(
   cocoLabel: string,
   marker: MarkerName | null,
+  overrides?: Record<string, VisionClass>,
 ): VisionClass {
   const label = String(cocoLabel || '').toLowerCase().trim();
+  if (overrides && overrides[label]) return overrides[label];
   if (label === 'person') {
     if (marker === 'player' || marker === 'teammate' || marker === 'enemy') return marker;
     return 'person';
@@ -282,6 +310,7 @@ export function mapModelDetections(
     width: number;
     height: number;
     pixels?: Uint8ClampedArray | number[] | null;
+    classOverrides?: Record<string, VisionClass>;
   },
 ): VisionDetection[] {
   const out: VisionDetection[] = [];
@@ -309,7 +338,7 @@ export function mapModelDetections(
         : null;
     const marker =
       markerSample && markerSample.confidence >= MARKER_RELIABLE ? markerSample.marker : null;
-    const className = resolveGameClass(label, marker);
+    const className = resolveGameClass(label, marker, params.classOverrides);
     const clipped =
       norm.x <= 0.005 || norm.y <= 0.005 || norm.x + norm.w >= 0.995 || norm.y + norm.h >= 0.995;
     const reliableMarker = Boolean(markerSample && markerSample.confidence >= MARKER_RELIABLE);
@@ -332,13 +361,19 @@ export function mapModelDetections(
   return out;
 }
 
-function nmsRank(detection: VisionDetection): number {
-  return detection.confidence + (detection.verified ? 0.25 : 0);
+function nmsRank(detection: VisionDetection, classRankBoost?: Record<string, number>): number {
+  const boost =
+    classRankBoost?.[String(detection.cocoClass || '').toLowerCase()] ??
+    classRankBoost?.[detection.className] ??
+    0;
+  return detection.confidence + (detection.verified ? 0.25 : 0) + boost;
 }
 
 export interface NmsOptions {
   iouThreshold?: number;
   containmentThreshold?: number;
+  classRankBoost?: Record<string, number>;
+  classNms?: Record<string, { iou: number; containment: number }>;
 }
 
 export interface NmsResult {
@@ -349,11 +384,12 @@ export interface NmsResult {
 /**
  * Non-Maximum Suppression over overlapping regions. A lower-ranked
  * detection (lower confidence; a ring-verified detection ranks above an
- * unverified one) is removed when it overlaps a kept detection by IoU or
- * when one box sits inside the other (intersection over the smaller area).
- * Class-agnostic on purpose: the same object must not survive twice under
- * two COCO classes or twice under one. Thresholds are configurable; a
- * threshold of 1 disables that criterion.
+ * unverified one; a profile may add a per-class rank boost) is removed when
+ * it overlaps a kept detection by IoU or when one box sits inside the other
+ * (intersection over the smaller area). Class-agnostic on purpose: the same
+ * object must not survive twice under two COCO classes or twice under one.
+ * Thresholds and per-class overrides are configurable; a threshold of 1
+ * disables that criterion.
  */
 export function nonMaxSuppression(
   detections: VisionDetection[],
@@ -362,18 +398,35 @@ export function nonMaxSuppression(
   const config = getVisionConfig();
   const iouThreshold = options.iouThreshold ?? config.nmsIou;
   const containmentThreshold = options.containmentThreshold ?? config.nmsContainment;
+  const classRankBoost = options.classRankBoost;
+  const classNms = options.classNms;
   const order = detections
     .map((detection, index) => ({ detection, index }))
-    .sort((a, b) => nmsRank(b.detection) - nmsRank(a.detection) || a.index - b.index);
+    .sort((a, b) => nmsRank(b.detection, classRankBoost) - nmsRank(a.detection, classRankBoost) || a.index - b.index);
   const kept: VisionDetection[] = [];
   const removed: VisionDetection[] = [];
   for (const entry of order) {
     const box = entry.detection.box;
-    const suppressed = kept.some(
-      (other) =>
-        rectIou(other.box, box) >= iouThreshold ||
-        intersectionOverMin(other.box, box) >= containmentThreshold,
-    );
+    const candidateClasses = [
+      String(entry.detection.cocoClass || '').toLowerCase(),
+      entry.detection.className,
+    ];
+    const suppressed = kept.some((other) => {
+      const otherClasses = [String(other.cocoClass || '').toLowerCase(), other.className];
+      let override: { iou: number; containment: number } | null = null;
+      for (const key of [...candidateClasses, ...otherClasses]) {
+        if (classNms && classNms[key]) {
+          override = classNms[key];
+          break;
+        }
+      }
+      const iouMin = override ? override.iou : iouThreshold;
+      const containmentMin = override ? override.containment : containmentThreshold;
+      return (
+        rectIou(other.box, box) >= iouMin ||
+        intersectionOverMin(other.box, box) >= containmentMin
+      );
+    });
     if (suppressed) removed.push(entry.detection);
     else kept.push(entry.detection);
   }
@@ -384,15 +437,27 @@ export function nonMaxSuppression(
  * Whether one detection is strong enough to drive a decision. A single
  * low-confidence detection is a candidate only; a high-confidence or
  * corroborated detection can be used. A detection that is not yet confirmed
- * over frames (confirmed === false) is a candidate too.
+ * over frames (confirmed === false) is a candidate too. The active genre
+ * profile may lower the reliable threshold for a specific object class (for
+ * example a ring-verified sports ball), while neutral classes stay
+ * candidates.
  */
 export function isReliableDetection(detection: VisionDetection): boolean {
   const config = activeConfig;
+  const profile = profileConfig(activeProfileKey);
   if (detection.confirmed === false) return false;
-  if (detection.confidence < config.reliableConfidence) return false;
   if (detection.visibility === 'unknown') return false;
   if (detection.className === 'person' || detection.className === 'interactive-object') return false;
-  return detection.verified || detection.confidence >= config.highConfidence;
+  const coco = String(detection.cocoClass || '').toLowerCase();
+  const classMin =
+    profile.detection.classReliable[coco] ?? profile.detection.classReliable[detection.className];
+  const minConfidence =
+    classMin !== undefined ? Math.min(config.reliableConfidence, classMin) : config.reliableConfidence;
+  if (detection.confidence < minConfidence) return false;
+  const classHigh =
+    (profile.detection.classHigh && (profile.detection.classHigh[coco] ?? profile.detection.classHigh[detection.className])) ??
+    config.highConfidence;
+  return detection.verified || detection.confidence >= classHigh;
 }
 
 /** State fields derived from the visual summary, with source and confidence. */
@@ -617,16 +682,94 @@ export function visionLastError(): string {
   return lastError;
 }
 
+let secondaryPromise: Promise<{ detector: DetectorFn; loadMs: number } | null> | null = null;
+let secondaryError = '';
+
+/** Loads the secondary detector once per page; harmless when unavailable. */
+export async function loadSecondaryDetector(): Promise<{ detector: DetectorFn; loadMs: number } | null> {
+  if (secondaryPromise) return secondaryPromise;
+  secondaryPromise = (async () => {
+    const module = await loadTransformers();
+    if (!module) {
+      secondaryError = lastError || 'transformers.js could not be loaded';
+      return null;
+    }
+    const started = performance.now();
+    try {
+      const detector = await Promise.race([
+        module.pipeline('object-detection', SECONDARY_MODEL_ID, { dtype: 'q8' }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('the secondary detector load timed out after 60s')), 60_000),
+        ),
+      ]);
+      const loadMs = Math.round(performance.now() - started);
+      secondaryError = '';
+      return { detector, loadMs };
+    } catch (error) {
+      secondaryError = error instanceof Error ? error.message : String(error);
+      secondaryPromise = null;
+      return null;
+    }
+  })();
+  return secondaryPromise;
+}
+
+export function secondaryLastError(): string {
+  return secondaryError;
+}
+
+async function runDetector(
+  detector: DetectorFn,
+  canvas: HTMLCanvasElement,
+  threshold: number,
+): Promise<RawModelDetection[]> {
+  const options = { threshold, percentage: false };
+  try {
+    const output = await Promise.race([
+      detector(canvas, options),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('the detector timed out after 25s')), 25_000),
+      ),
+    ]);
+    return Array.isArray(output) ? output : [];
+  } catch (canvasError) {
+    // Some ONNX builds only accept an image URL; a data URL is the fallback.
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    const output = await Promise.race([
+      detector(dataUrl, options),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('the detector timed out after 25s')), 25_000),
+      ),
+    ]);
+    void canvasError;
+    return Array.isArray(output) ? output : [];
+  }
+}
+
+interface FrameMetrics {
+  health?: number | null;
+  ammo?: number | null;
+  reserve?: number | null;
+  fuel?: number | null;
+  gold?: number | null;
+  level?: number | null;
+}
+
 export interface VisualFrameRead {
   result: VisionFrameResult;
   pixels: Uint8ClampedArray | null;
 }
 
 /**
- * Reads one frame: runs the real detector on the canvas, maps detections
- * with the marker classifier, diffs pixels against the previous frame and
- * updates tracks and scene changes. When the model cannot run the result is
- * honestly unavailable, with tracks carried over and no digits invented.
+ * Reads one frame: runs the real primary detector on the canvas, then the
+ * profile's secondary detector when one is configured (Sports uses
+ * yolos-tiny for the ball and persons; a secondary failure is recorded and
+ * the primary detections still work). Detections are mapped with the marker
+ * classifier, profile-aware NMS removes duplicates, the tracker keeps stable
+ * ids, the Sports pipeline reads its entities and the profile's tactical
+ * events are interpreted from measured values only. When the primary model
+ * cannot run the result is honestly unavailable, with tracks carried over
+ * and no digits invented.
  */
 export async function readVisualFrame(params: {
   canvas: HTMLCanvasElement;
@@ -634,6 +777,11 @@ export async function readVisualFrame(params: {
   timestamp: string;
   threshold?: number;
   config?: Partial<VisionConfig>;
+  profile?: ProfileSelection;
+  secondaryEnabled?: boolean;
+  ocrLines?: Array<{ text: string; confidence: number }>;
+  metrics?: FrameMetrics | null;
+  previousMetrics?: FrameMetrics | null;
   previousTracks?: VisionTrack[];
   previousPixels?: Uint8ClampedArray | null;
   previousWidth?: number;
@@ -641,14 +789,21 @@ export async function readVisualFrame(params: {
 }): Promise<VisualFrameRead> {
   const { canvas, frameIndex, timestamp } = params;
   const config = mergeConfig(activeConfig, params.config);
+  const selection = params.profile || selectGenreProfile({});
+  const profileKey = selection.profile;
+  const profile = profileConfig(profileKey);
+  activeProfileKey = profileKey;
   const width = canvas.width;
   const height = canvas.height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null;
   const imageData = ctx ? ctx.getImageData(0, 0, width, height) : null;
   const pixels = imageData ? imageData.data : null;
-  const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
-  const memoryMb = memory ? Number((memory.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
-  const threshold = params.threshold ?? config.threshold;
+  const readMemory = () => {
+    const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    return memory ? Number((memory.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
+  };
+  const memoryMb = readMemory();
+  const threshold = params.threshold ?? Math.min(config.threshold, profile.detection.threshold);
 
   const previousPixels = params.previousPixels || null;
   const sameSize =
@@ -673,6 +828,7 @@ export async function readVisualFrame(params: {
     frameDiff: Number(frameDiff.toFixed(4)),
     sceneChange: frameIndex > 0 && frameDiff >= config.sceneChangeDiff,
     memoryMb,
+    profile: selection,
   };
 
   const loaded = await loadVisionDetector();
@@ -682,27 +838,7 @@ export async function readVisualFrame(params: {
   let raw: RawModelDetection[] = [];
   const started = performance.now();
   try {
-    const options = { threshold, percentage: false };
-    let output: RawModelDetection[];
-    try {
-      output = await Promise.race([
-        loaded.detector(canvas, options),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('the detector timed out after 25s')), 25_000),
-        ),
-      ]);
-    } catch (canvasError) {
-      // Some ONNX builds only accept an image URL; a data URL is the fallback.
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      output = await Promise.race([
-        loaded.detector(dataUrl, options),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('the detector timed out after 25s')), 25_000),
-        ),
-      ]);
-      void canvasError;
-    }
-    raw = Array.isArray(output) ? output : [];
+    raw = await runDetector(loaded.detector, canvas, threshold);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     lastError = message;
@@ -715,10 +851,85 @@ export async function readVisualFrame(params: {
     width,
     height,
     pixels,
+    classOverrides: profile.detection.classOverrides,
   });
-  const nms = nonMaxSuppression(mapped, {
-    iouThreshold: config.nmsIou,
-    containmentThreshold: config.nmsContainment,
+  let secondaryRead: SecondaryModelRead = {
+    id: SECONDARY_MODEL_ID,
+    label: SECONDARY_MODEL_LABEL,
+    license: SECONDARY_MODEL_LICENSE,
+    status: 'disabled',
+    detections: 0,
+    accepted: 0,
+    rejected: 0,
+  };
+  let secondaryDetections: VisionDetection[] = [];
+  if (profile.secondary.model && params.secondaryEnabled !== false) {
+    const loadedSecondary = await loadSecondaryDetector();
+    if (!loadedSecondary) {
+      secondaryRead = {
+        ...secondaryRead,
+        status: 'unavailable',
+        error: secondaryLastError() || 'the secondary detector could not be loaded',
+      };
+    } else {
+      const secondaryStarted = performance.now();
+      try {
+        const secondaryRaw = await runDetector(
+          loadedSecondary.detector,
+          canvas,
+          profile.detection.threshold,
+        );
+        const secondaryLatency = Math.round(performance.now() - secondaryStarted);
+        const mappedSecondary = mapModelDetections(secondaryRaw, {
+          frameIndex,
+          timestamp,
+          width,
+          height,
+          pixels,
+          classOverrides: profile.detection.classOverrides,
+        });
+        const wanted = profile.secondary.classes.map((entry) => entry.toLowerCase());
+        // A neutral person from the secondary model (no ring colour) is a
+        // low-confidence duplicate of the primary detector; keep the variants
+        // that carry a game class (for Sports the ball/objective and the
+        // ring-classified players/teammates) and let NMS remove duplicates.
+        const accepted = mappedSecondary.filter(
+          (detection) =>
+            wanted.includes(String(detection.cocoClass || '').toLowerCase()) &&
+            detection.className !== 'person',
+        );
+        secondaryDetections = accepted.map((detection) => ({
+          ...detection,
+          model: SECONDARY_MODEL_LABEL,
+        }));
+        secondaryRead = {
+          id: SECONDARY_MODEL_ID,
+          label: SECONDARY_MODEL_LABEL,
+          license: SECONDARY_MODEL_LICENSE,
+          status: 'ready',
+          loadMs: loadedSecondary.loadMs,
+          latencyMs: secondaryLatency,
+          detections: mappedSecondary.length,
+          accepted: accepted.length,
+          rejected: mappedSecondary.length - accepted.length,
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        secondaryRead = {
+          ...secondaryRead,
+          status: 'unavailable',
+          error: message,
+          latencyMs: Math.round(performance.now() - secondaryStarted),
+        };
+      }
+    }
+  }
+  const allMapped = [...mapped, ...secondaryDetections];
+  const nms = nonMaxSuppression(allMapped, {
+    iouThreshold: profile.detection.nmsIou,
+    containmentThreshold: profile.detection.nmsContainment,
+    classRankBoost: profile.detection.classRankBoost,
+    classNms: profile.detection.classNms,
   });
   const detections = nms.kept.map((detection, index) => ({
     ...detection,
@@ -731,28 +942,60 @@ export async function readVisualFrame(params: {
     timestamp,
     frameDiff: base.frameDiff,
     regionDiff,
-    trackIouMin: config.trackIouMin,
-    trackCenterMax: config.trackCenterMax,
-    trackMoveMin: config.trackMoveMin,
+    trackIouMin: profile.detection.trackIouMin ?? config.trackIouMin,
+    trackCenterMax: profile.detection.trackCenterMax ?? config.trackCenterMax,
+    trackMoveMin: profile.detection.trackMoveMin,
     regionDiffOccluded: config.regionDiffOccluded,
     maxMissed: config.maxMissed,
-    confirmFrames: config.confirmFrames,
-    duplicateIouMin: config.nmsIou,
-    duplicateContainment: config.nmsContainment,
+    confirmFrames: profile.detection.confirmFrames,
+    duplicateIouMin: profile.detection.nmsIou,
+    duplicateContainment: profile.detection.nmsContainment,
     sceneChangeThreshold: config.sceneChangeDiff,
   });
+  const sports =
+    profileKey === 'sports'
+      ? readSportsScene({
+          detections,
+          tracks: update.tracks,
+          changes: update.changes,
+          frameIndex,
+          timestamp,
+          currentHealth: params.metrics?.health ?? null,
+          previousHealth: params.previousMetrics?.health ?? null,
+        })
+      : undefined;
+  const events = buildTacticalEvents({
+    profile: profileKey,
+    detections,
+    tracks: update.tracks,
+    changes: update.changes,
+    frameIndex,
+    timestamp,
+    ocrLines: params.ocrLines,
+    metrics: params.metrics,
+    previousMetrics: params.previousMetrics,
+    sports: sports || null,
+    sportsEnabled: profileKey === 'sports',
+  });
+  const totalLatencyMs = latencyMs + (secondaryRead.latencyMs || 0);
+  const finalMemory = readMemory();
   return {
     pixels,
     result: {
       ...base,
+      memoryMb: finalMemory ?? memoryMb,
       status: 'ready',
       latencyMs,
+      totalLatencyMs,
       loadMs: loaded.loadMs,
-      rawCount: mapped.length,
+      rawCount: mapped.length + (secondaryRead.detections || 0),
       suppressedCount: nms.removed.length,
       detections,
       tracks: update.tracks,
       changes: update.changes,
+      secondary: secondaryRead,
+      events,
+      sports,
     },
   };
 }
@@ -766,6 +1009,7 @@ function unavailableFrame(
     frameDiff: number;
     sceneChange: boolean;
     memoryMb: number | null;
+    profile?: ProfileSelection;
   },
   previousTracks: VisionTrack[],
   error: string,

@@ -217,6 +217,23 @@ function lowConfidenceUnknowns(lowVision: VisionDetection[], language: string): 
   ];
 }
 
+/** Inferred tactical events stay candidates; the answer names them. */
+function eventCandidateUnknowns(state: GameState, language: string): string[] {
+  const events = (state.vision?.events || []).filter((event) => event.status === 'candidate');
+  if (events.length === 0) return [];
+  const text = events
+    .slice(0, 3)
+    .map((event) => `${event.kind}: ${event.detail}`)
+    .join('; ');
+  return [
+    pick(
+      language,
+      `Event candidate${events.length === 1 ? '' : 's'} from measured geometry only (not confirmed): ${text}`,
+      `کاندید رویداد فقط از هندسهٔ اندازه‌گیری‌شده (تأییدنشده): ${text}`,
+    ),
+  ];
+}
+
 function stateEvidence(state: GameState): string[] {
   return state.fields.map(
     (field) =>
@@ -1448,6 +1465,7 @@ export function planTactics(params: {
     const unknowns = [
       ...stateUnknownTexts(state, language, game?.name || ''),
       ...lowConfidenceUnknowns(lowVision, language),
+      ...eventCandidateUnknowns(state, language),
     ];
     const decision: TacticalDecision = {
       from: 'tactical',
@@ -1504,6 +1522,7 @@ export function planTactics(params: {
   const unknowns = [
     ...stateUnknownTexts(state, language, game?.name || ''),
     ...lowConfidenceUnknowns(lowVision, language),
+    ...eventCandidateUnknowns(state, language),
   ];
   if (review) unknowns.push(review.observation);
   const evidence = stateEvidence(state);

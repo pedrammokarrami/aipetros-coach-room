@@ -88,7 +88,7 @@ jobs:
           for marker in coach-page creation-core media-insights media-add screenshot-surface; do
             grep -rq "$marker" dist/assets || { echo "the built bundle misses $marker"; exit 1; }
           done
-          for marker in vision-lab rtdetr-v2-r18vd-int8 vision-frames-json vision-state-json 'Visual Intelligence Lab'; do
+          for marker in vision-lab rtdetr-v2-r18vd-int8 vision-frames-json vision-state-json 'Visual Intelligence Lab' vision-profile-badge vision-events vision-sports yolos-tiny-int8; do
             grep -rq "$marker" dist/assets || { echo "the built bundle misses $marker"; exit 1; }
           done
           ls -la dist/models/onnx-community/rtdetr_v2_r18vd-ONNX/onnx
@@ -129,11 +129,8 @@ jobs:
       - name: Generate the vision fixtures and the ground truth before any model run
         run: timeout 300 node scripts/coach-vision-fixtures.cjs
 
-      - name: Mission 07B diagnostic probe (sports frames, current pipeline and candidate models)
-        continue-on-error: true
-        env:
-          COACH_URL: http://127.0.0.1:4173
-        run: mkdir -p vision-report/probe-07b && timeout 600 node scripts/coach-vision-07b-probe.cjs
+      - name: Generate the Mission 07B Sports motion fixtures and ground truth before any model run
+        run: mkdir -p vision-report/07b && timeout 300 node scripts/coach-vision-07b-fixtures.cjs
 
       - name: Visual intelligence benchmark against the independent ground truth
         id: benchmark
@@ -155,6 +152,13 @@ jobs:
         env:
           COACH_URL: http://127.0.0.1:4173
         run: mkdir -p vision-report/reliability && timeout 1500 node scripts/coach-vision-reliability.cjs
+
+      - name: Game-aware detection and tactical intelligence benchmark (Mission 07B)
+        id: benchmark_07b
+        continue-on-error: true
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/07b && timeout 1800 node scripts/coach-vision-07b.cjs
 
       - name: Mission 05 Game Coach acceptance suite
         id: mission05_acceptance
@@ -178,6 +182,14 @@ jobs:
           path: vision-report
           if-no-files-found: warn
 
+      - name: Keep the Mission 07B vision evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mission-07b-vision-evidence
+          path: vision-report/07b
+          if-no-files-found: warn
+
       - name: Keep the Mission 05 evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -189,7 +201,7 @@ jobs:
       - name: Every evidence step passed
         if: always()
         run: |
-          echo "benchmark=${{ steps.benchmark.outcome }} acceptance=${{ steps.acceptance.outcome }} reliability=${{ steps.reliability.outcome }} mission05-acceptance=${{ steps.mission05_acceptance.outcome }} mission05-benchmark=${{ steps.mission05_benchmark.outcome }}"
+          echo "benchmark=${{ steps.benchmark.outcome }} acceptance=${{ steps.acceptance.outcome }} reliability=${{ steps.reliability.outcome }} mission07b-benchmark=${{ steps.benchmark_07b.outcome }} mission05-acceptance=${{ steps.mission05_acceptance.outcome }} mission05-benchmark=${{ steps.mission05_benchmark.outcome }}"
           node -e '
             const fs = require("node:fs");
             const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
@@ -266,9 +278,24 @@ jobs:
                 console.log("RELIABILITY genres " + JSON.stringify(Object.fromEntries(Object.entries(reliability.enabled.genres).map(([name, row]) => [name, { detections: row.detections, tp: row.truePositives, fp: row.falsePositives, fn: row.falseNegatives, precision: row.strictPrecision, recall: row.recall, tracking: row.trackingAccuracy, duplicateTrackRate: row.duplicateTrackRate, tactical: row.tacticalAccuracy, unknown: row.unknownHandling }]))));
               }
             }
+            const mission07b = read("vision-report/07b/mission-07b-report.json");
+            if (mission07b) {
+              console.log("MISSION07B checks " + JSON.stringify(mission07b.checks || {}));
+              for (const name of ["generic_no_specialized", "specialized_off", "full"]) {
+                const pass = mission07b.passes && mission07b.passes[name];
+                if (!pass) continue;
+                console.log("MISSION07B pass " + name + " " + JSON.stringify(pass.overall));
+                console.log("MISSION07B sequences " + name + " " + JSON.stringify(Object.fromEntries(Object.entries(pass.sequences || {}).map(([seq, row]) => [seq, { detections: row.detections, tp: row.truePositives, fp: row.falsePositives, fn: row.falseNegatives, precision: row.strictPrecision, recall: row.recall, tracking: row.trackingAccuracy, duplicateTrackRate: row.duplicateTrackRate, changes: row.changeAccuracy, tactical: row.tacticalAccuracy, unknown: row.unknownHandling, events: row.foundEvents + "/" + row.expectedEvents, profile: row.profileAccuracy }]))));
+              }
+              console.log("MISSION07B runtime " + JSON.stringify(mission07b.runtime && mission07b.runtime.checks));
+              console.log("MISSION07B fallback " + JSON.stringify(mission07b.fallback && mission07b.fallback.checks));
+              console.log("MISSION07B problems " + JSON.stringify(mission07b.problems || []));
+              if (mission07b.error) console.log("MISSION07B error " + String(mission07b.error).slice(0, 1200));
+            }
           '
           test "${{ steps.benchmark.outcome }}" = "success"
           test "${{ steps.acceptance.outcome }}" = "success"
           test "${{ steps.reliability.outcome }}" = "success"
+          test "${{ steps.benchmark_07b.outcome }}" = "success"
           test "${{ steps.mission05_acceptance.outcome }}" = "success"
           test "${{ steps.mission05_benchmark.outcome }}" = "success"

@@ -66,7 +66,12 @@ export function classifyOcrText(
 ): SignalMatch | null {
   const text = clean(rawText);
   if (!text) return null;
-  const lower = text.toLowerCase();
+  // Match with spacing normalised ("GOAL1-0" → "GOAL 1 - 0"); the displayed
+  // reading keeps the original OCR words.
+  const spaced = text
+    .replace(/([A-Za-z])(\d)/g, '$1 $2')
+    .replace(/(\d)([A-Za-z])/g, '$1 $2');
+  const lower = spaced.toLowerCase();
   const objectiveWords = Array.from(
     new Set([...(game?.objectiveTerms || []), ...DEFAULT_OBJECTIVE_WORDS]),
   ).sort((a, b) => b.length - a.length);
@@ -80,8 +85,8 @@ export function classifyOcrText(
       detail: `OCR read "${text}"; it contains the objective word "${word}".`,
     };
   }
-  if (/\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/.test(text)) {
-    const matched = (text.match(/\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/) || ['time'])[0];
+  if (/\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/.test(spaced)) {
+    const matched = (spaced.match(/\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b/) || ['time'])[0];
     return {
       kind: 'timer',
       matched,
@@ -90,8 +95,8 @@ export function classifyOcrText(
       detail: `OCR read a time value "${matched}" in "${text}".`,
     };
   }
-  if (/\b(hp|health)\b\s*[:=\-]?\s*\d{1,4}\b|\b\d{1,4}\s*(hp|health)\b/i.test(text)) {
-    const matched = (text.match(/\b(?:hp|health)\b\s*[:=\-]?\s*\d{1,4}|\b\d{1,4}\s*(?:hp|health)\b/i) || ['health'])[0];
+  if (/\b(hp|health)\b\s*[:=\-]?\s*\d{1,4}\b|\b\d{1,4}\s*(hp|health)\b/i.test(spaced)) {
+    const matched = (spaced.match(/\b(?:hp|health)\b\s*[:=\-]?\s*\d{1,4}|\b\d{1,4}\s*(?:hp|health)\b/i) || ['health'])[0];
     return {
       kind: 'health',
       matched,
@@ -100,8 +105,8 @@ export function classifyOcrText(
       detail: `OCR read a health value: "${matched}".`,
     };
   }
-  if (/\b(ammo|mag|magazine|bullets)\b\s*[:=\-]?\s*\d{1,4}\b|\b\d{1,4}\s*\/\s*\d{1,4}\b/i.test(text)) {
-    const matched = (text.match(/\b(?:ammo|mag|magazine|bullets)\b\s*[:=\-]?\s*\d{1,4}|\b\d{1,4}\s*\/\s*\d{1,4}\b/i) || ['ammo'])[0];
+  if (/\b(ammo|mag|magazine|bullets)\b\s*[:=\-]?\s*\d{1,4}\b|\b\d{1,4}\s*\/\s*\d{1,4}\b/i.test(spaced)) {
+    const matched = (spaced.match(/\b(?:ammo|mag|magazine|bullets)\b\s*[:=\-]?\s*\d{1,4}|\b\d{1,4}\s*\/\s*\d{1,4}\b/i) || ['ammo'])[0];
     return {
       kind: 'ammo',
       matched,
@@ -110,8 +115,8 @@ export function classifyOcrText(
       detail: `OCR read an ammo value: "${matched}".`,
     };
   }
-  if (/\b\d{1,3}\s*[-:]\s*\d{1,3}\b/.test(text) || /\b(score|kills|gold|money)\b\s*[:=\-]?\s*\d{1,7}\b/i.test(text)) {
-    const matched = (text.match(/\b\d{1,3}\s*[-:]\s*\d{1,3}\b|\b(?:score|kills|gold|money)\b\s*[:=\-]?\s*\d{1,7}\b/i) || ['score'])[0];
+  if (/\b\d{1,3}\s*[-:]\s*\d{1,3}\b/.test(spaced) || /\b(score|kills|gold|money)\b\s*[:=\-]?\s*\d{1,7}\b/i.test(spaced)) {
+    const matched = (spaced.match(/\b\d{1,3}\s*[-:]\s*\d{1,3}\b|\b(?:score|kills|gold|money)\b\s*[:=\-]?\s*\d{1,7}\b/i) || ['score'])[0];
     return {
       kind: 'score',
       matched,

@@ -255,6 +255,80 @@ export interface SceneChangeEvent {
   frameIndex: number;
 }
 
+export type GenreProfileKey =
+  | 'sports'
+  | 'racing'
+  | 'fps'
+  | 'third-person-action'
+  | 'moba'
+  | 'strategy'
+  | 'platformer'
+  | 'fighting'
+  | 'generic';
+
+export interface ProfileSignal {
+  source: 'game-match' | 'ocr' | 'detection' | 'hud' | 'scene';
+  detail: string;
+  score: number;
+}
+
+export interface ProfileSelection {
+  profile: GenreProfileKey;
+  label: string;
+  labelFa: string;
+  confidence: number;
+  reason: string;
+  evidence: ProfileSignal[];
+  candidates: Array<{ profile: GenreProfileKey; score: number }>;
+  fallback: boolean;
+}
+
+export interface TacticalEvent {
+  id: string;
+  profile: GenreProfileKey;
+  kind: string;
+  subject: string;
+  detail: string;
+  confidence: number;
+  frameIndex: number;
+  timestamp: string;
+  source: 'model' | 'tracking' | 'ocr' | 'temporal';
+  status: 'confirmed' | 'candidate';
+  evidence: string[];
+}
+
+export interface SportsSummary {
+  ballTrackId: string | null;
+  ballVisible: boolean;
+  ballMoved: boolean;
+  players: number;
+  teammates: number;
+  opponents: number;
+  possession: {
+    team: 'teammate' | 'enemy' | 'unknown';
+    candidate: true;
+    confidence: number;
+    evidence: string;
+  } | null;
+  scoringCandidate: boolean;
+  goalZone: string;
+  fieldBoundary: string;
+  events: TacticalEvent[];
+}
+
+export interface SecondaryModelRead {
+  id: string;
+  label: string;
+  license: string;
+  status: 'disabled' | 'ready' | 'unavailable';
+  error?: string;
+  loadMs?: number;
+  latencyMs?: number;
+  detections: number;
+  accepted: number;
+  rejected: number;
+}
+
 export interface VisionFrameResult {
   frameIndex: number;
   timestamp: string;
@@ -263,6 +337,7 @@ export interface VisionFrameResult {
   model: string;
   modelLicense: string;
   latencyMs: number;
+  totalLatencyMs?: number;
   loadMs?: number;
   rawCount?: number;
   suppressedCount?: number;
@@ -272,6 +347,10 @@ export interface VisionFrameResult {
   frameDiff: number;
   sceneChange: boolean;
   memoryMb?: number | null;
+  profile?: ProfileSelection;
+  events?: TacticalEvent[];
+  sports?: SportsSummary;
+  secondary?: SecondaryModelRead;
 }
 
 export interface StateConflict {
@@ -295,6 +374,10 @@ export interface VisionSummary {
   changes: SceneChangeEvent[];
   frameDiff: number;
   sceneChange: boolean;
+  profile?: ProfileSelection;
+  events?: TacticalEvent[];
+  sports?: SportsSummary;
+  secondary?: SecondaryModelRead;
 }
 
 export interface VisionInputFrame {
