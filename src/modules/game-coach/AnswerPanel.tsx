@@ -11,6 +11,7 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  Lightbulb,
   ListChecks,
   ShieldCheck,
   Target,
@@ -85,8 +86,24 @@ export function AnswerPanel({ answer, t, busy, onFollowUp }: AnswerPanelProps) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-bold tracking-[0.12em] text-cyan-100 uppercase">
             <Bot className="h-3.5 w-3.5" />
-            <span dir="auto">{t(answer.source === 'live' ? 'answer.live' : 'answer.local')}</span>
+            <span dir="auto">
+              {t(
+                answer.source === 'multimodal'
+                  ? 'answer.multimodal'
+                  : answer.source === 'live'
+                    ? 'answer.live'
+                    : 'answer.local',
+              )}
+            </span>
           </span>
+          {answer.multimodal && (
+            <span
+              data-testid="answer-model"
+              className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-slate-300"
+            >
+              {answer.multimodal.provider}/{answer.multimodal.model} · {answer.multimodal.elapsedMs}ms
+            </span>
+          )}
           <span
             data-testid="answer-confidence"
             className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
@@ -124,6 +141,34 @@ export function AnswerPanel({ answer, t, busy, onFollowUp }: AnswerPanelProps) {
           ))}
         </ul>
       </Section>
+
+      {answer.analysis && answer.analysis.inferences.length > 0 && (
+        <Section title={t('answer.inferences')} icon={<Lightbulb className="h-3.5 w-3.5 text-amber-300" />} tone="slate">
+          <ul className="flex flex-col gap-1.5">
+            {answer.analysis.inferences.map((entry) => (
+              <li key={`${entry.claim}-${entry.basis}`} dir="auto" className="text-[11.5px] leading-relaxed text-slate-300">
+                · {entry.claim}
+                {entry.basis ? ` — ${entry.basis}` : ''} ({Math.round(entry.confidence * 100)}%)
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {answer.analysis &&
+        (answer.analysis.teaching.concept || answer.analysis.teaching.explanation || answer.analysis.teaching.drill) && (
+          <Section title={t('answer.teaching')} icon={<Lightbulb className="h-3.5 w-3.5 text-cyan-300" />} tone="cyan">
+            {answer.analysis.teaching.concept && (
+              <p dir="auto" className="text-[12px] font-semibold text-white">{answer.analysis.teaching.concept}</p>
+            )}
+            {answer.analysis.teaching.explanation && (
+              <p dir="auto" className="mt-1 text-[12px] leading-relaxed text-slate-100">{answer.analysis.teaching.explanation}</p>
+            )}
+            {answer.analysis.teaching.drill && (
+              <p dir="auto" className="mt-1.5 text-[11.5px] leading-relaxed text-cyan-100">{answer.analysis.teaching.drill}</p>
+            )}
+          </Section>
+        )}
 
       <Section title={t('answer.situation')} icon={<Target className="h-3.5 w-3.5 text-cyan-300" />}>
         <p dir="auto" className="text-[12.5px] leading-relaxed text-slate-100">{answer.currentSituation}</p>

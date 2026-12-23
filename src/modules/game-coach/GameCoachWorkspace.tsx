@@ -306,7 +306,13 @@ export function GameCoachWorkspace({
 
         <footer className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/[0.02] px-3 py-2.5">
           <p dir="auto" className="text-[10.5px] leading-relaxed text-slate-500">
-            {answer.source === 'live' ? t('answer.live') : t('answer.local')}
+            {t(
+              answer.source === 'multimodal'
+                ? 'answer.multimodal'
+                : answer.source === 'live'
+                  ? 'answer.live'
+                  : 'answer.local',
+            )}
           </p>
           <a
             href="https://aigameria.com/"

@@ -12,7 +12,10 @@
  */
 import { translateTexts } from '../coach-academy/translate';
 import { askLiveCoach, type LiveCoachPayload } from './coach-api';
-import { buildCoachPrompt, followUpQuestions } from './prompt';
+import { analyzeWithMultimodalAi } from './multimodal/client';
+import { multimodalAnswerCore } from './multimodal/answer';
+import type { MultimodalConfig, VisualInput } from './multimodal/types';
+import { buildCoachPrompt, followUpQuestions, hudFieldsOf } from './prompt';
 import { readGameState, compareStates, reviewDecision, stateSummary } from './state';
 import { planTactics } from './tactics';
 import { extractVideoGuides } from './videos';
@@ -552,16 +555,98 @@ async function localizeAnswer(
   }
 }
 
+function auxiliaryHudContext(
+  screenshot: ScreenshotRead | null,
+  gameMatch: GameMatch,
+): string {
+  if (!screenshot) return '';
+  const parts: string[] = [];
+  const fields = hudFieldsOf(screenshot, gameMatch)
+    .filter((field) => field.kind !== 'game')
+    .map(
+      (field) =>
+        `${field.kind}="${field.text}" (${Math.round(field.confidence * 100)}% ${field.source}${field.confirmed ? '' : ' unconfirmed'})`,
+    );
+  if (fields.length) parts.push(`Local HUD candidates: ${fields.join('; ')}`);
+  const ocr = screenshot.ocr.lines
+    .filter((line) => line.confidence >= 0.2)
+    .slice(0, 12)
+    .map((line) => `"${line.text}" (${Math.round(line.confidence * 100)}%)`);
+  if (ocr.length) parts.push(`Local OCR lines: ${ocr.join(', ')}`);
+  if (screenshot.facts.length) parts.push(`Local screen facts: ${screenshot.facts.slice(0, 6).join(' ')}`);
+  return parts.join(' | ').slice(0, 1800);
+}
+
 export async function buildCoachAnswer(params: {
   question: string;
   language: string;
   gameMatch: GameMatch;
   screenshot: ScreenshotRead | null;
+  visual?: VisualInput | null;
+  multimodalConfig?: Partial<MultimodalConfig> | Record<string, unknown>;
   history: CoachTurn[];
   signal?: AbortSignal;
   onProgress?: (label: string) => void;
 }): Promise<CoachAnswer> {
   const { question, language, gameMatch, screenshot, history } = params;
+  let multimodalFailure = '';
+  if (params.visual) {
+    params.onProgress?.('multimodal');
+    try {
+      const previousTurns = history.slice(-2).map((turn) => ({
+        question: turn.question,
+        answer: turn.answer?.recommendedAction || turn.answer?.currentSituation || '',
+      }));
+      const result = await analyzeWithMultimodalAi({
+        visual: params.visual,
+        question,
+        language,
+        gameName: gameMatch.game?.name,
+        gameGenre: gameMatch.game?.genre,
+        previousTurns,
+        auxiliaryHud: auxiliaryHudContext(screenshot, gameMatch),
+        config: params.multimodalConfig,
+        signal: params.signal,
+      });
+      const core = multimodalAnswerCore(result, {
+        question,
+        language,
+        gameMatch,
+        screenshot,
+        usedNativeVideo: result.telemetry.usedVideo,
+      });
+      const assembled: CoachAnswer = {
+        ...core,
+        language,
+        gameName: gameMatch.game?.name || '',
+        gameId: gameMatch.game?.id || '',
+        templateKey: gameMatch.game?.templateKey || 'tactical-strategy',
+        sources: sourcesFrom([], gameMatch.game),
+        videoGuides: extractVideoGuides([], result.markdown),
+        followUps: result.analysis.followUps.length
+          ? result.analysis.followUps
+          : followUpQuestions({
+              question,
+              gameName: gameMatch.game?.name || '',
+              screenshot,
+              language,
+            }),
+        markdown: result.markdown,
+        rawStructured: {
+          summary: result.analysis.situation,
+          steps: result.analysis.steps,
+          loadout_or_settings: [],
+          pro_tips: result.analysis.teaching.explanation
+            ? [result.analysis.teaching.explanation]
+            : [],
+        },
+      };
+      return localizeAnswer(assembled, language);
+    } catch (error) {
+      multimodalFailure =
+        String((error as Error)?.message || error).trim().slice(0, 300) || 'unknown error';
+    }
+  }
   const prompt = buildCoachPrompt({ question, language, gameMatch, screenshot, history });
   params.onProgress?.('coach');
   let live: LiveCoachPayload | null = null;
@@ -614,12 +699,58 @@ export async function buildCoachAnswer(params: {
         }
       : undefined,
   };
-  return localizeAnswer(assembled, language);
+  const withFailure: CoachAnswer = multimodalFailure
+    ? {
+        ...assembled,
+        warnings: uniqueStrings([
+          ...assembled.warnings,
+          pick(
+            language,
+            `Multimodal AI did not answer (${multimodalFailure}); showing the local HUD reading and live reference instead.`,
+            `هوش مصنوعی چندرسانه‌ای جواب نداد (${multimodalFailure})؛ به‌جای آن خوانش محلی HUD و مرجع زنده نمایش داده می‌شود.`,
+          ),
+        ]),
+        evidence: uniqueStrings([...assembled.evidence, `Multimodal AI failed: ${multimodalFailure}`]),
+        uncertainties: uniqueStrings([
+          ...assembled.uncertainties,
+          pick(
+            language,
+            'The image/video was not analysed by a multimodal model; the answer may miss visual details.',
+            'تصویر/ویدیو توسط مدل چندرسانه‌ای تحلیل نشد؛ ممکن است جواب جزئیات تصویری را از دست بدهد.',
+          ),
+        ]),
+      }
+    : assembled;
+  return localizeAnswer(withFailure, language);
 }
 
 export function answerAsText(answer: CoachAnswer): string {
   const lines: string[] = [];
   lines.push('## What I See', ...answer.whatISee.map((line) => `- ${line}`));
+  if (answer.analysis) {
+    if (answer.analysis.inferences.length > 0) {
+      lines.push(
+        '',
+        '## Inferences (not directly visible)',
+        ...answer.analysis.inferences.map(
+          (entry) => `- ${entry.claim} — ${entry.basis} (${Math.round(entry.confidence * 100)}%)`,
+        ),
+      );
+    }
+    if (
+      answer.analysis.teaching.concept ||
+      answer.analysis.teaching.explanation ||
+      answer.analysis.teaching.drill
+    ) {
+      lines.push(
+        '',
+        '## Coach Teaching',
+        [answer.analysis.teaching.concept, answer.analysis.teaching.explanation, answer.analysis.teaching.drill]
+          .filter(Boolean)
+          .join(' — '),
+      );
+    }
+  }
   lines.push('', '## Current Situation', answer.currentSituation);
   lines.push('', '## Your Objective', answer.objective);
   lines.push('', '## Problem', answer.problem);

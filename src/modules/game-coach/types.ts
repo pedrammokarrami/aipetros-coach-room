@@ -9,6 +9,7 @@ import type { GameDefinition, Language } from '../../types/api';
 import type { Palette } from '../coach-academy/maker/core';
 import type { MediaHint } from '../coach-academy/media';
 import type { TemplateKey } from '../coach-academy/genre';
+import type { CoachAnalysis, MultimodalTelemetry, VisualInput } from './multimodal/types';
 
 export interface Rect {
   x: number;
@@ -501,7 +502,7 @@ export interface TacticalDecision {
 }
 
 export interface CoachAnswer {
-  source: 'live' | 'local';
+  source: 'multimodal' | 'live' | 'local';
   language: string;
   gameName: string;
   gameId: string;
@@ -525,6 +526,8 @@ export interface CoachAnswer {
   changes?: StateChange[];
   review?: DecisionReview;
   decision?: TacticalDecision;
+  multimodal?: MultimodalTelemetry;
+  analysis?: CoachAnalysis;
   rawStructured?: {
     summary?: string;
     steps?: string[];
@@ -548,6 +551,7 @@ export interface CoachRequestContext {
   language: Language;
   selectedGame: GameRecord | null;
   screenshot: ScreenshotRead | null;
+  visual?: VisualInput | null;
   catalogue: GameDefinition[];
   history: CoachTurn[];
   signal?: AbortSignal;

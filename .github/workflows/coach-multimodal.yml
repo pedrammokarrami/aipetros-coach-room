@@ -1,0 +1,121 @@
+name: coach multimodal AI
+
+# Builds the app, runs the existing Game Intelligence unit suite plus the new
+# multimodal unit tests, then calls a real vision/video API with real fixture
+# images and a real video clip. The real call runs only when a provider secret
+# is configured; otherwise the job records a notice instead of faking a pass.
+
+on:
+  push:
+    branches:
+      - 'feat/multimodal-ai-coach'
+    paths:
+      - 'src/**'
+      - 'scripts/coach-multimodal-e2e.ts'
+      - 'fixtures/**'
+      - 'package.json'
+      - '.github/workflows/coach-multimodal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-multimodal-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-unit:
+    name: build, regression and multimodal unit suites
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the app
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Existing Game Intelligence unit suite (regression)
+        run: npx tsx --test src/modules/game-coach/*.test.ts
+
+      - name: Multimodal unit suite
+        run: npx tsx --test src/modules/game-coach/multimodal/*.test.ts
+
+      - name: Build the app
+        run: npm run build
+
+      - name: Built bundle carries the multimodal workspace
+        run: |
+          set -euo pipefail
+          for marker in 'answer.multimodal' 'multimodal' 'coach/analyze'; do
+            grep -rq "$marker" dist/assets || { echo "the built bundle misses $marker"; exit 1; }
+          done
+          echo 'the built bundle carries the multimodal coach'
+
+  real-multimodal:
+    name: real image and video analysis (needs provider secret)
+    needs: build-and-unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the app
+        run: npm install --no-audit --no-fund
+
+      - name: Ensure ffmpeg for video frame extraction
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+
+      - name: Check provider credentials
+        id: creds
+        env:
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
+        run: |
+          if [ -n "$POLLINATIONS_API_KEY" ] || [ -n "$GEMINI_API_KEY" ] || [ -n "$COACH_MULTIMODAL_ENDPOINT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Real multimodal end-to-end (fixture images + real video)
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          COACH_MULTIMODAL_ENDPOINT: ${{ vars.COACH_MULTIMODAL_ENDPOINT }}
+          MULTIMODAL_PROVIDER: ${{ vars.MULTIMODAL_PROVIDER }}
+          MULTIMODAL_MODEL: ${{ vars.MULTIMODAL_MODEL }}
+        run: timeout 300 npx tsx scripts/coach-multimodal-e2e.ts
+
+      - name: Note when no real provider credential is configured
+        if: steps.creds.outputs.ready != 'true'
+        run: |
+          echo "::notice title=Real multimodal test not run::Add POLLINATIONS_API_KEY or GEMINI_API_KEY as a repository secret (or set COACH_MULTIMODAL_ENDPOINT) and re-run this workflow."
+
+      - name: Keep the multimodal evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coach-multimodal-evidence
+          path: coach-report/multimodal-report.json
+          if-no-files-found: warn

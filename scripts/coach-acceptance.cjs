@@ -215,7 +215,10 @@ async function runProfile(browser, profile, notes) {
 
   const answer = await waitVisible(page, 'coach-answer', 6000);
   const source = await answer.getAttribute('data-source');
-  assert.ok(source === 'live' || source === 'local', 'the answer should name its source');
+  assert.ok(
+    source === 'multimodal' || source === 'live' || source === 'local',
+    'the answer should name its source',
+  );
   checks.answerSource = source;
   const answerText = await answer.innerText({ timeout: 5000 });
   // The section headings are styled in uppercase; innerText carries that case.

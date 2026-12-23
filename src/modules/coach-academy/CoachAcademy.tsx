@@ -52,6 +52,9 @@ import {
 } from '../game-coach/screenshot';
 import { buildAnnotations } from '../game-coach/annotations';
 import { buildCoachAnswer } from '../game-coach/answer';
+import { resolveMultimodalConfig, supportsNativeVideo } from '../game-coach/multimodal/config';
+import { prepareVisualInput } from '../game-coach/multimodal/media';
+import type { VisualInput } from '../game-coach/multimodal/types';
 import { buildLearningPlan } from '../game-coach/learning';
 import { discoverVideoGuides } from '../game-coach/videos';
 import {
@@ -170,6 +173,8 @@ export function CoachAcademy() {
   const pendingReadRef = useRef<{ mediaId: string; promise: Promise<ScreenshotRead> } | null>(null);
   const readRef = useRef<ScreenshotRead | null>(null);
   const mediaRef = useRef<AttachedMedia | null>(null);
+  const visualRef = useRef<VisualInput | null>(null);
+  const visualMediaIdRef = useRef<string>('');
   readRef.current = read;
   mediaRef.current = media;
 
@@ -277,6 +282,8 @@ export function CoachAcademy() {
   const clearMedia = useCallback(() => {
     mediaRun.current += 1;
     pendingReadRef.current = null;
+    visualRef.current = null;
+    visualMediaIdRef.current = '';
     if (mediaRef.current?.url) URL.revokeObjectURL(mediaRef.current.url);
     releaseScreenshot(readRef.current);
     classifiedGameId.current = null;
@@ -300,6 +307,8 @@ export function CoachAcademy() {
       mediaRun.current = run;
       setError('');
       if (mediaRef.current?.url) URL.revokeObjectURL(mediaRef.current.url);
+      visualRef.current = null;
+      visualMediaIdRef.current = '';
       setMedia({ id: mediaId, file, kind, name: file.name, url });
       setReading(true);
 
@@ -333,6 +342,30 @@ export function CoachAcademy() {
     },
     [language, autoMatch.game],
   );
+
+  const ensureVisual = useCallback(async (): Promise<VisualInput | null> => {
+    const current = mediaRef.current;
+    if (!current) return null;
+    if (visualRef.current && visualMediaIdRef.current === current.id) return visualRef.current;
+    const config = resolveMultimodalConfig();
+    const native =
+      config.provider !== 'proxy' &&
+      supportsNativeVideo(config.provider, config.model);
+    try {
+      const prepared = await prepareVisualInput(current.file, {
+        config,
+        preferNativeVideo: native,
+        provider: config.provider,
+        model: config.model,
+      });
+      if (mediaRef.current?.id !== current.id) return prepared;
+      visualRef.current = prepared;
+      visualMediaIdRef.current = current.id;
+      return prepared;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const closePreview = useCallback(() => {
     runId.current += 1;
@@ -449,6 +482,8 @@ export function CoachAcademy() {
           setMatch(currentMatch);
           setStage(run, 'understanding', 'done');
           setStage(run, 'scene', 'running');
+          const visual = await ensureVisual();
+          if (runId.current !== run) return;
           setStage(run, 'scene', 'done');
           setStage(run, 'materialize', 'running');
 
@@ -457,6 +492,7 @@ export function CoachAcademy() {
             language: lang,
             gameMatch: currentMatch,
             screenshot: currentRead,
+            visual,
             history: turns,
             onProgress: () => setStage(run, 'materialize', 'running'),
           });
@@ -480,7 +516,7 @@ export function CoachAcademy() {
               language: lang,
               t: translator,
               gameName: currentMatch.game?.name || '',
-              coachAnswer: result.source === 'live' ? result.markdown || undefined : undefined,
+              coachAnswer: result.source !== 'local' ? result.markdown || undefined : undefined,
               sources: result.sources.map((source) => ({ label: source.title, url: source.url })),
               videoGuides: result.videoGuides.map((video) => ({
                 title: video.title,
@@ -553,6 +589,7 @@ export function CoachAcademy() {
       turns,
       switchLanguage,
       setStage,
+      ensureVisual,
     ],
   );
 
@@ -591,11 +628,14 @@ export function CoachAcademy() {
           setRead(currentRead);
         }
         setMatch(currentMatch);
+        const visual = await ensureVisual();
+        if (followRun.current !== run) return;
         const nextAnswer = await buildCoachAnswer({
           question: clean,
           language: lang,
           gameMatch: currentMatch,
           screenshot: currentRead,
+          visual,
           history: turns,
         });
         if (followRun.current !== run) return;
@@ -655,6 +695,7 @@ export function CoachAcademy() {
       customGameName,
       turns,
       switchLanguage,
+      ensureVisual,
     ],
   );
 

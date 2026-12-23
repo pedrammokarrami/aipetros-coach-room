@@ -269,7 +269,7 @@ ${MEDIA_INSIGHTS_CSS}
 <body>
 <main>
 <h1>AIGAMERIA AI Game Coach</h1>
-<p class="meta">${esc(game?.name || answer.gameName || 'Game not confirmed')} · ${esc(answer.source === 'live' ? 'live coach answer' : 'local reading')} · confidence ${esc(answer.confidence)}</p>
+<p class="meta">${esc(game?.name || answer.gameName || 'Game not confirmed')} · ${esc(answer.source === 'multimodal' ? 'multimodal AI answer' : answer.source === 'live' ? 'live coach answer' : 'local reading')} · confidence ${esc(answer.confidence)}</p>
 ${analysis ? mediaInsightsHtml(analysis, t) : '<p class="meta">No screenshot was attached.</p>'}
 ${bodySections}
 <section><h2>Annotated screenshot markers</h2>${annotationList ? `<ul>${annotationList}</ul>` : '<p class="meta">No annotation was tied to a reliable detection.</p>'}</section>
