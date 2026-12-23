@@ -1,0 +1,96 @@
+name: coach vision 07B probe
+
+# Slim diagnostic workflow: build the app, fetch the candidate real models
+# (RT-DETRv2 r18vd int8, YOLOS-tiny int8, DETR-ResNet-50 int8), generate the
+# existing fixtures and print what each model actually detects on the Sports
+# and Racing fixture frames and the real football ball crop. No GT change.
+
+on:
+  push:
+    branches:
+      - 'feat/mission-07b-game-aware-vision'
+    paths:
+      - 'scripts/sports-probe.cjs'
+      - '.github/workflows/coach-vision-07b-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-vision-07b-probe-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: sports and racing candidate model probe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the app
+        run: npm install --no-audit --no-fund
+
+      - name: Fetch the candidate Apache-2.0 ONNX models
+        run: |
+          set -euo pipefail
+          fetch() {
+            local id="$1" dir="public/models/$1"
+            mkdir -p "$dir/onnx"
+            local base="https://huggingface.co/$id/resolve/main"
+            curl -fsSL --retry 3 -o "$dir/config.json" "$base/config.json"
+            curl -fsSL --retry 3 -o "$dir/preprocessor_config.json" "$base/preprocessor_config.json"
+            curl -fsSL --retry 3 -o "$dir/onnx/model_quantized.onnx" "$base/onnx/model_quantized.onnx"
+          }
+          fetch onnx-community/rtdetr_v2_r18vd-ONNX
+          fetch Xenova/yolos-tiny
+          fetch Xenova/detr-resnet-50
+          ls -la public/models/Xenova/yolos-tiny/onnx public/models/Xenova/detr-resnet-50/onnx
+
+      - name: Build the app and put the models next to it
+        run: |
+          set -euo pipefail
+          npm run build
+          mkdir -p dist/models
+          cp -r public/models/. dist/models/
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Serve the built app
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > preview.log 2>&1 &
+          node -e '
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            (async () => {
+              for (let attempt = 0; attempt < 25; attempt += 1) {
+                try {
+                  const answer = await fetch("http://127.0.0.1:4173/");
+                  const text = await answer.text();
+                  if (answer.ok && text.includes("AIGAMERIA")) {
+                    console.log("the local preview answers");
+                    return;
+                  }
+                } catch {}
+                await sleep(1000);
+              }
+              console.log("the local preview did not answer");
+            })();
+          '
+
+      - name: Generate the vision fixtures
+        run: mkdir -p vision-report && timeout 300 node scripts/coach-vision-fixtures.cjs
+
+      - name: Candidate model probe on sports and racing frames
+        continue-on-error: true
+        env:
+          COACH_URL: http://127.0.0.1:4173
+        run: mkdir -p vision-report/probe-07b && timeout 600 node scripts/sports-probe.cjs
