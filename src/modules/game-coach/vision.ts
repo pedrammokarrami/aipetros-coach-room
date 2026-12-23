@@ -1132,12 +1132,18 @@ export async function readVisualFrame(params: {
   } else if (params.secondaryEnabled === false) {
     secondaryRead.skipReason = 'the visitor turned the specialized detector off';
   } else {
+    const previewNms = nonMaxSuppression(mapped, {
+      iouThreshold: profile.detection.nmsIou,
+      containmentThreshold: profile.detection.nmsContainment,
+      classRankBoost: profile.detection.classRankBoost,
+      classNms: profile.detection.classNms,
+    });
     const schedule = decideSecondaryRun({
       enabled: true,
       profile: profileKey,
       frameIndex,
       sceneChange: base.sceneChange,
-      detections: mapped,
+      detections: previewNms.kept,
       tracks: params.previousTracks || [],
       lastSecondaryFrame: schedulerState.lastSecondaryFrame,
       lastProfile: schedulerState.lastProfile,

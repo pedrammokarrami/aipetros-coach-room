@@ -360,7 +360,7 @@ async function offlineCheck(browser, context, truth) {
     });
     await page.goto(`${BASE_URL}/?vision=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForSelector('[data-testid="vision-lab"]', { timeout: 30000 });
-    const sportsPath = path.join(REPORT_ROOT, 'frames', truth.frames.find((frame) => frame.genre === 'sports').file);
+    const sportsPath = path.join(REPORT_ROOT, truth.frames.find((frame) => frame.genre === 'sports').file);
     const frames = await b.runPass(page, [sportsPath], {
       threshold: b.THRESHOLD,
       profile: 'auto',
@@ -417,7 +417,7 @@ async function webgpuFallbackCheck(browser, truth) {
     page.on('pageerror', (error) => notes.push(`pageerror: ${error.message}`));
     await page.goto(`${BASE_URL}/?vision=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForSelector('[data-testid="vision-lab"]', { timeout: 30000 });
-    const sportsPath = path.join(REPORT_ROOT, 'frames', truth.frames.find((frame) => frame.genre === 'sports').file);
+    const sportsPath = path.join(REPORT_ROOT, truth.frames.find((frame) => frame.genre === 'sports').file);
     const frames = await b.runPass(page, [sportsPath], {
       threshold: b.THRESHOLD,
       profile: 'auto',
@@ -489,7 +489,7 @@ function deviceProfile(name) {
 }
 
 async function deviceMatrixCheck(truth) {
-  const sportsPath = path.join(REPORT_ROOT, 'frames', truth.frames.find((frame) => frame.genre === 'sports').file);
+  const sportsPath = path.join(REPORT_ROOT, truth.frames.find((frame) => frame.genre === 'sports').file);
   const configs = [
     { id: 'desktop-chromium', browserName: 'chromium', engine: chromium, device: 'desktop', options: { viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false } },
     { id: 'android-chrome-emulation', browserName: 'chromium', engine: chromium, device: 'Pixel 5', options: deviceProfile('Pixel 5').options },
