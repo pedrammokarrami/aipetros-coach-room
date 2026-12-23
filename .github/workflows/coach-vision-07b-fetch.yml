@@ -1,0 +1,66 @@
+name: coach vision 07B report fetch
+
+on:
+  push:
+    paths:
+      - '.github/workflows/coach-vision-07b-fetch.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  fetch:
+    name: download the Mission 07B evidence and print the summary
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and print the final Mission 07B report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: '51353580174'
+        run: |
+          set -euo pipefail
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/runs/$RUN_ID/artifacts" -o artifacts.json
+          node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("artifacts.json", "utf8"));
+            const wanted = (data.artifacts || []).filter((a) => ["mission-07b-vision-evidence", "coach-vision-evidence", "coach-mission05-evidence"].includes(a.name));
+            if (!wanted.some((a) => a.name === "mission-07b-vision-evidence")) throw new Error("07B artifact not found");
+            fs.writeFileSync("artifact-url.txt", wanted.find((a) => a.name === "mission-07b-vision-evidence").archive_download_url);
+            fs.writeFileSync("artifact-summary.json", JSON.stringify(wanted.map((a) => ({ id: a.id, name: a.name, size: a.size_in_bytes, digest: a.digest, createdAt: a.created_at, expiresAt: a.expires_at })), null, 2));
+          '
+          cat artifact-summary.json
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$(cat artifact-url.txt)" -o mission07b.zip
+          unzip -o mission07b.zip -d mission07b >/dev/null
+          find mission07b -maxdepth 2 -type f | sort
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const find = (dir) => {
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, e.name);
+                if (e.isDirectory()) { const r = find(p); if (r) return r; }
+                else if (e.name === "mission-07b-report.json") return p;
+              }
+              return null;
+            };
+            const r = JSON.parse(fs.readFileSync(find("mission07b"), "utf8"));
+            console.log("RUN " + JSON.stringify({ startedAt: r.startedAt, finishedAt: r.finishedAt, url: r.url, groundTruthGeneratedAt: r.groundTruthGeneratedAt, motionGroundTruthGeneratedAt: r.motionGroundTruthGeneratedAt }));
+            console.log("MODELS " + JSON.stringify(r.models));
+            console.log("GATES " + JSON.stringify(r.gates));
+            console.log("BASELINE07A " + JSON.stringify(r.baselineMission07A));
+            for (const name of ["generic_no_specialized", "specialized_off", "full"]) {
+              const pass = r.passes[name];
+              console.log("PASS " + name + " " + JSON.stringify(pass.overall));
+              console.log("SEQ " + name + " " + JSON.stringify(Object.fromEntries(Object.entries(pass.sequences).map(([k, v]) => [k, { frames: v.frames, gt: v.gtSubjects, matched: v.matchedSubjects, detections: v.detections, tp: v.truePositives, fp: v.falsePositives, fn: v.falseNegatives, precision: v.strictPrecision, region: v.regionPrecision, recall: v.recall, tracking: v.trackingAccuracy, trackPairs: v.trackPairs, duplicate: v.duplicateTrackRate, changes: v.changeAccuracy, expectedChanges: v.expectedChanges, foundChanges: v.foundChanges, scene: v.sceneChangeAccuracy, tactical: v.tacticalAccuracy, tacticalFrames: v.tacticalFrames, unknown: v.unknownHandling, events: v.foundEvents + "/" + v.expectedEvents, eventAccuracy: v.eventAccuracy, eventField: v.eventFieldIntegrity, candidateStatus: v.candidateStatusIntegrity, profile: v.profileAccuracy, profileFallback: v.profileFallback, latencyAvg: v.latencyAvgMs, latencyP95: v.latencyP95Ms, latencyMin: v.latencyMinMs, latencyMax: v.latencyMaxMs, memoryAvg: v.memoryMbAvg, memoryMax: v.memoryMbMax, secondaryAccepted: v.secondaryAccepted, secondaryRejected: v.secondaryRejected, secondaryUnavailable: v.secondaryUnavailableFrames, raw: v.rawDetections, suppressed: v.suppressedByNms, modelLoad: v.modelLoadMs, secondaryLoad: v.secondaryLoadMs, throughput: v.throughputFps }]))));
+            }
+            console.log("CHECKS " + JSON.stringify(r.checks));
+            console.log("RUNTIME " + JSON.stringify(r.runtime && r.runtime.checks));
+            console.log("FALLBACK " + JSON.stringify(r.fallback && r.fallback.checks));
+            console.log("PROBLEMS " + JSON.stringify(r.problems));
+            console.log("LIMITATIONS " + JSON.stringify(r.limitations));
+            const frames = r.passes.full.frames || [];
+            console.log("FRAMES full " + JSON.stringify(frames.map((f) => ({ id: f.id, profile: f.profile, fallback: f.profileFallback, secondary: f.secondaryStatus, detections: f.detections, matched: f.matched, expected: f.expected, events: f.events, duplicateTracks: f.duplicateTracks, latencyMs: f.latencyMs, memoryMb: f.memoryMb }))));
+          '
+          cat artifact-summary.json
