@@ -108,31 +108,35 @@ jobs:
           python3 - <<'PY'
           import base64, json
           b = base64.b64encode(open('/tmp/probe.jpg', 'rb').read()).decode()
-          content = 'What is in this image? Reply as JSON {"description":"..."} <img src="data:image/jpeg;base64,' + b + '" />'
-          for name, model in [
-              ('llama11b', 'meta/llama-3.2-11b-vision-instruct'),
-              ('llama90b', 'meta/llama-3.2-90b-vision-instruct'),
+          cases = [
+              ('meta11b', 'meta/llama-3.2-11b-vision-instruct'),
+              ('meta90b', 'meta/llama-3.2-90b-vision-instruct'),
               ('phi35', 'microsoft/phi-3.5-vision-instruct'),
-              ('nemotronvl', 'nvidia/llama-3.1-nemotron-nano-vl-8b-v1'),
-          ]:
+              ('paligemma', 'google/paligemma'),
+              ('nemotronvl8b', 'nvidia/llama-3.1-nemotron-nano-vl-8b-v1'),
+              ('supervl', 'nvidia/nemotron-3.5-super-vl-120b-a12b'),
+          ]
+          for name, model in cases:
               payload = {
                   'model': model,
-                  'messages': [{'role': 'user', 'content': content}],
+                  'messages': [{'role': 'user', 'content': [
+                      {'type': 'text', 'text': 'What is in this image? Reply as JSON {"description":"..."}'},
+                      {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + b}},
+                  ]}],
                   'max_tokens': 64,
                   'temperature': 0.2,
                   'stream': False,
               }
-              open('/tmp/legacy_' + name + '.json', 'w').write(json.dumps(payload))
+              open('/tmp/case_' + name + '.json', 'w').write(json.dumps(payload))
           PY
-          for f in /tmp/legacy_*.json; do
+          for f in /tmp/case_*.json; do
             echo "--- $f ---"
-            curl -sS --max-time 30 -w '\nHTTP %{http_code} in %{time_total}s\n' \
-              https://ai.api.nvidia.com/v1/vlm/meta/llama-3.2-11b-vision-instruct \
+            curl -sS --max-time 20 -w '\nHTTP %{http_code} in %{time_total}s\n' \
+              https://integrate.api.nvidia.com/v1/chat/completions \
               -H "Authorization: Bearer $MULTIMODAL_API_KEY" \
               -H 'Content-Type: application/json' -H 'Accept: application/json' \
               -d @"$f" | head -c 900
             echo
-            break
           done
 
       - name: Real multimodal end-to-end (fixture images + real video)
