@@ -29,6 +29,7 @@ import { renderMissionGuide } from './maker/scenes/missionGuide';
 import { renderStrategyMap } from './maker/scenes/strategyMap';
 import { renderGameComparison } from './maker/scenes/gameComparison';
 import { renderGamingTutorial } from './maker/scenes/gamingTutorial';
+import { renderCoachLesson } from './maker/scenes/coachLesson';
 import { renderInventory } from './maker/scenes/inventory';
 import { renderNoir } from './maker/scenes/noir';
 import { renderGamingWebsite } from './maker/scenes/gamingWebsite';
@@ -138,6 +139,7 @@ function renderScene(
     'strategy-map': () => renderStrategyMap(plan, design) as SceneModule,
     'game-comparison': () => renderGameComparison(plan, design) as SceneModule,
     'gaming-tutorial': () => renderGamingTutorial(plan, design) as SceneModule,
+    'coach-lesson': () => renderCoachLesson(plan, design) as SceneModule,
     inventory: () => renderInventory(plan, design) as SceneModule,
     'noir-menu': () => renderNoir(plan, design) as SceneModule,
     'gaming-website': () => renderGamingWebsite(plan, design) as SceneModule,

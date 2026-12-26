@@ -25,6 +25,7 @@ export type ScenarioId =
   | 'strategy-map'
   | 'game-comparison'
   | 'gaming-tutorial'
+  | 'coach-lesson'
   | 'pause-menu'
   | 'racing-garage'
   | 'tactical-map'
@@ -57,6 +58,8 @@ export interface CreationPlan {
 }
 
 const CREATION_VERB = /\b(create|design|build|make|generate|generate|prototype|develop|draw)\b|بساز|بسازید|طراحی|درست\s*کن|تولید\s*کن|بکش/i;
+const COACH_QUESTION = /\b(how\s+(to|do|can|should|would)\b|how\s+do\s+you|teach\s+me|show\s+me\s+how|help\s+me|explain\s+how)\b|چطوری|چطور|چگونه|چه\s*طور|یاد\s*بده|آموزش\s*بده|نحوهٔ?|راهنمایی\s*کن/i;
+const COACH_MECHANIC = /\b(press|pressing|dribble|dribbling|shoot|shooting|finish|finishing|pass|passing|defend|defending|tackle|jockey|drift|drifting|aim|aiming|crosshair|headshot|recoil|spray|combo|parry|dodge|boss|craft|crafting|build|redstone|rotate|rotation|position|positioning)\b|پرس|دریبل|شوت|ضربه|پاس|دفاع|تکل|دریفت|نشانه|هدشات|اسپری|کمبو|جاخالی|پری|باس|ساخت|کرافت|روتیشن|پوزیشن/i;
 const EXPLAIN_WORDS = /\b(explain|what\s+is|what\s+are|what\s+does|how\s+does|how\s+do|why\s+(is|do|does)|tell\s+me\s+about)\b|توضیح\s*بده|چیست|چیه|چگونه|چطور|چرا|یعنی\s*چی/i;
 const IMAGE_WORDS = /\b(image|picture|poster|illustration|artwork|wallpaper|key\s*art)\b|تصویر|عکس|پوستر|طرح\s*گرافیکی/i;
 const NOT_IMAGE = /\b(interface|website|web\s*site|editor|menu|inventory|screen|hud|page)\b|رابط|وب\s?سایت|منو|اینونتوری/i;
@@ -162,6 +165,7 @@ const TEMPLATE_FOR: Record<ScenarioId, TemplateKey> = {
   'strategy-map': 'tactical-strategy',
   'game-comparison': 'cinematic-story',
   'gaming-tutorial': 'simulation-dashboard',
+  'coach-lesson': 'simulation-dashboard',
   'pause-menu': 'simulation-dashboard',
   'racing-garage': 'racing-telemetry',
   'tactical-map': 'fps-shooter',
@@ -201,6 +205,7 @@ const KIND_FOR: Record<ScenarioId, CreationKind> = {
   experience: 'experience',
   'concept-board': 'concept',
   explainer: 'explainer',
+  'coach-lesson': 'interface',
 };
 
 const INTENT_FOR: Record<ScenarioId, CreationIntent> = {
@@ -226,27 +231,28 @@ const INTENT_FOR: Record<ScenarioId, CreationIntent> = {
   experience: 'experience',
   'concept-board': 'visual-design',
   explainer: 'explanation',
+  'coach-lesson': 'interface',
 };
 
 const GAME_NAMES: Array<[RegExp, string]> = [
-  [/\b(fifa|fc\s?2[0-9]|ea\s+fc)\b/i, 'EA FC / FIFA'],
-  [/\b(counter[\s-]*strike|\bcs2\b|\bcs:?go\b)\b/i, 'Counter-Strike 2'],
-  [/\b(gta|grand\s+theft\s+auto)\b/i, 'Grand Theft Auto'],
-  [/\b(need\s+for\s+speed|\bnfs\b)\b/i, 'Need for Speed'],
-  [/\btomb\s+raider\b/i, 'Tomb Raider'],
-  [/\bmax\s+payne\b/i, 'Max Payne'],
-  [/\bminecraft\b/i, 'Minecraft'],
-  [/\bvalorant\b/i, 'Valorant'],
-  [/\bfortnite\b/i, 'Fortnite'],
-  [/\b(league\s+of\s+legends|lol)\b/i, 'League of Legends'],
-  [/\bdota\s?2\b/i, 'Dota 2'],
-  [/\bcyberpunk\b/i, 'Cyberpunk 2077'],
-  [/\b(elden\s+ring|dark\s+souls)\b/i, 'Elden Ring'],
-  [/\boverwatch\b/i, 'Overwatch 2'],
-  [/\bapex\s+legends\b/i, 'Apex Legends'],
-  [/\brocket\s+league\b/i, 'Rocket League'],
-  [/\bforza\b/i, 'Forza'],
-  [/\b(genshin\s+impact|roblox)\b/i, 'Genshin Impact'],
+  [/\b(fifa|fc\s?2[0-9]|ea\s+fc)\b|فیفا/i, 'EA FC / FIFA'],
+  [/\b(counter[\s-]*strike|\bcs2\b|\bcs:?go\b)\b|کانتر\s*استرایک|کانتر\s*۲/i, 'Counter-Strike 2'],
+  [/\b(gta|grand\s+theft\s+auto)\b|جی\s*تی\s*ای/i, 'Grand Theft Auto'],
+  [/\b(need\s+for\s+speed|\bnfs\b)\b|نید\s*فور\s*اسپید|نیدفوراسپید/i, 'Need for Speed'],
+  [/\btomb\s+raider\b|تومب\s*ریدر/i, 'Tomb Raider'],
+  [/\bmax\s+payne\b|مکس\s*پین/i, 'Max Payne'],
+  [/\bminecraft\b|ماین\s*کرفت/i, 'Minecraft'],
+  [/\bvalorant\b|والورانت/i, 'Valorant'],
+  [/\bfortnite\b|فورتنایت/i, 'Fortnite'],
+  [/\b(league\s+of\s+legends|lol)\b|لیگ\s*آو\s*لجندز|لیگ\s*افسانه/i, 'League of Legends'],
+  [/\bdota\s?2\b|دوتا\s*۲|دوتا\s*2/i, 'Dota 2'],
+  [/\bcyberpunk\b|سایبرپانک/i, 'Cyberpunk 2077'],
+  [/\b(elden\s+ring|dark\s+souls)\b|الدن\s*رینگ|دارک\s*سولز/i, 'Elden Ring'],
+  [/\boverwatch\b|اورواچ/i, 'Overwatch 2'],
+  [/\bapex\s+legends\b|ایپکس/i, 'Apex Legends'],
+  [/\brocket\s+league\b|راکت\s*لیگ/i, 'Rocket League'],
+  [/\bforza\b|فورتزا/i, 'Forza'],
+  [/\b(genshin\s+impact|roblox)\b|جینشین/i, 'Genshin Impact'],
 ];
 
 function cleanTopic(request: string, isFa: boolean): string {
@@ -320,6 +326,15 @@ export async function planCreation(request: string, language: string): Promise<C
   }
   if (!scenario) scenario = game ? 'game-menu' : 'generic-website';
 
+  // A question about how to do something in a game is a coach lesson: a clip,
+  // a coach script in that game's words and an annotated visual guide. A
+  // creation verb keeps the request as a creation ("make me a FIFA editor").
+  const asksHow = COACH_QUESTION.test(text);
+  const asksMechanic = COACH_MECHANIC.test(text);
+  if (asksHow && !CREATION_VERB.test(text) && (game || asksMechanic)) {
+    scenario = 'coach-lesson';
+  }
+
   // A question phrased with a creation verb ("how to create a tactics board")
   // stays an interface, but a plain question becomes a visual explainer.
   if (
@@ -335,7 +350,7 @@ export async function planCreation(request: string, language: string): Promise<C
   const intent = INTENT_FOR[scenario];
   const mapped = TEMPLATE_FOR[scenario];
   const templateKey: TemplateKey =
-    scenario === 'generic-website' || scenario === 'experience' || scenario === 'concept-board' || scenario === 'explainer' || scenario === 'image-poster'
+    scenario === 'generic-website' || scenario === 'experience' || scenario === 'concept-board' || scenario === 'explainer' || scenario === 'image-poster' || scenario === 'coach-lesson'
       ? (engineTemplate || mapped)
       : mapped;
   const topic = engineTopic && engineTopic.length > 3 && engineTopic !== 'General strategy'
@@ -347,6 +362,7 @@ export async function planCreation(request: string, language: string): Promise<C
   }
   if (scenario === 'character-sheet') title = pick(isFa, 'Character Profile', 'پروفایل شخصیت');
   if (scenario === 'generic-website' || scenario === 'gaming-website') title = pick(isFa, 'Gaming Experience', 'تجربهٔ گیمینگ');
+  if (scenario === 'coach-lesson') title = pick(isFa, 'Coach Lesson', 'درس مربی');
 
   return {
     request: clean,
