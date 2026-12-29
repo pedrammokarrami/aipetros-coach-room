@@ -17,7 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const VIDEO_CACHE_TTL_SECONDS = 28800;
+const VIDEO_CACHE_TTL_SECONDS = 3600; // 1 hour: a cached video record is dropped an hour after it was cached
 const ALLOWED_GEMINI_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
 
 interface CachedMediaRecord {
@@ -36,6 +36,15 @@ interface ChatHistoryItem {
 }
 
 const serverVideoCache = new Map<string, CachedMediaRecord>();
+
+// Expired video records are dropped on their own, so nothing lingers after its hour.
+const videoCacheSweep = setInterval(() => {
+  const now = Date.now();
+  for (const [key, record] of serverVideoCache) {
+    if (now >= record.expiresAt) serverVideoCache.delete(key);
+  }
+}, 60 * 1000);
+if (typeof videoCacheSweep.unref === 'function') videoCacheSweep.unref();
 
 function createGeminiClient(apiVersion?: string): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;

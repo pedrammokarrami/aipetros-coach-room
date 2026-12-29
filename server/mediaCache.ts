@@ -3,9 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import type { Express, Request, Response } from 'express';
 
-export const MEDIA_CACHE_TTL_SECONDS = 28800; // 8 hours
+export const MEDIA_CACHE_TTL_SECONDS = 3600; // 1 hour: a cached film is deleted an hour after it was fetched
 const MEDIA_CACHE_TTL_MS = MEDIA_CACHE_TTL_SECONDS * 1000;
 const MAX_PROXY_BYTES = 12 * 1024 * 1024; // 12 MB safety cap for free local cache
+const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 const CACHE_DIR = path.resolve(process.cwd(), '.data', 'media-cache');
 
@@ -23,6 +24,7 @@ export interface CachedMediaMeta {
 }
 
 const memoryIndex = new Map<string, CachedMediaMeta>();
+const expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let cacheHits = 0;
 let cacheMisses = 0;
 
@@ -34,6 +36,97 @@ function ensureCacheDir(): void {
 
 function hashUrlKey(url: string): string {
   return crypto.createHash('sha256').update(url).digest('hex').slice(0, 32);
+}
+
+function metaPathFor(key: string): string {
+  return path.join(CACHE_DIR, `${key}.json`);
+}
+
+function binPathFor(key: string): string {
+  return path.join(CACHE_DIR, `${key}.bin`);
+}
+
+function clearExpiryTimer(key: string): void {
+  const timer = expiryTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    expiryTimers.delete(key);
+  }
+}
+
+/** Deletes a cached file, its metadata and its timer, so the film is gone from local storage. */
+function removeEntry(key: string): void {
+  clearExpiryTimer(key);
+  const record = memoryIndex.get(key);
+  memoryIndex.delete(key);
+  const targets = [metaPathFor(key), binPathFor(key)];
+  if (record?.filePath) targets.push(record.filePath);
+  for (const target of targets) {
+    try {
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+}
+
+/** Deletes an entry the moment its hour is up, even if nobody asks for that film again. */
+function scheduleExpiry(record: CachedMediaMeta): void {
+  clearExpiryTimer(record.key);
+  const timer = setTimeout(() => removeEntry(record.key), Math.max(0, record.expiresAt - Date.now()) + 100);
+  if (typeof timer.unref === 'function') timer.unref();
+  expiryTimers.set(record.key, timer);
+}
+
+/** A file cached by an older build may carry a longer window; one hour is the rule now. */
+function clampExpiry(record: CachedMediaMeta): CachedMediaMeta {
+  const limit = record.cachedAt + MEDIA_CACHE_TTL_MS;
+  return record.expiresAt > limit ? { ...record, expiresAt: limit } : record;
+}
+
+/** Removes every entry past its hour, and any leftover file without live metadata. */
+export function sweepMediaCache(now = Date.now()): number {
+  let removed = 0;
+  for (const key of Array.from(memoryIndex.keys())) {
+    const record = memoryIndex.get(key);
+    if (!record || now >= record.expiresAt) {
+      removeEntry(key);
+      removed += 1;
+    }
+  }
+  if (!fs.existsSync(CACHE_DIR)) return removed;
+  for (const name of fs.readdirSync(CACHE_DIR)) {
+    if (!name.endsWith('.json')) continue;
+    const key = name.slice(0, -'.json'.length);
+    let record: CachedMediaMeta | null = null;
+    try {
+      record = JSON.parse(fs.readFileSync(metaPathFor(key), 'utf8')) as CachedMediaMeta;
+    } catch {
+      record = null;
+    }
+    const existing = record ? clampExpiry(record) : null;
+    if (existing && now < existing.expiresAt) {
+      if (!memoryIndex.has(key)) {
+        memoryIndex.set(key, existing);
+        scheduleExpiry(existing);
+      }
+      continue;
+    }
+    removeEntry(key);
+    removed += 1;
+  }
+  for (const name of fs.readdirSync(CACHE_DIR)) {
+    if (!name.endsWith('.bin')) continue;
+    const key = name.slice(0, -'.bin'.length);
+    if (memoryIndex.has(key)) continue;
+    try {
+      fs.unlinkSync(binPathFor(key));
+      removed += 1;
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+  return removed;
 }
 
 export function validatePublicHttpsUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
@@ -76,8 +169,11 @@ export function classifyMediaKind(urlStr: string, contentType = ''): 'image' | '
 export function putMediaCacheMeta(entry: Omit<CachedMediaMeta, 'key' | 'cachedAt' | 'expiresAt'>): CachedMediaMeta {
   const now = Date.now();
   const key = hashUrlKey(entry.url);
+  const prior = memoryIndex.get(key);
+  const kept = !entry.filePath && prior?.filePath && fs.existsSync(prior.filePath) ? prior : null;
   const record: CachedMediaMeta = {
     ...entry,
+    ...(kept ? { filePath: kept.filePath, byteLength: kept.byteLength } : {}),
     key,
     cachedAt: now,
     expiresAt: now + MEDIA_CACHE_TTL_MS,
@@ -85,10 +181,11 @@ export function putMediaCacheMeta(entry: Omit<CachedMediaMeta, 'key' | 'cachedAt
   memoryIndex.set(key, record);
   try {
     ensureCacheDir();
-    fs.writeFileSync(path.join(CACHE_DIR, `${key}.json`), JSON.stringify(record), 'utf8');
+    fs.writeFileSync(metaPathFor(key), JSON.stringify(record), 'utf8');
   } catch {
     // Non-fatal if disk write fails; memory cache remains active
   }
+  scheduleExpiry(record);
   return record;
 }
 
@@ -99,10 +196,11 @@ export function getMediaCacheMeta(urlStr: string): CachedMediaMeta | null {
 
   if (!record) {
     try {
-      const metaPath = path.join(CACHE_DIR, `${key}.json`);
+      const metaPath = metaPathFor(key);
       if (fs.existsSync(metaPath)) {
-        record = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as CachedMediaMeta;
+        record = clampExpiry(JSON.parse(fs.readFileSync(metaPath, 'utf8')) as CachedMediaMeta);
         memoryIndex.set(key, record);
+        scheduleExpiry(record);
       }
     } catch {
       record = undefined;
@@ -110,16 +208,7 @@ export function getMediaCacheMeta(urlStr: string): CachedMediaMeta | null {
   }
 
   if (!record || now >= record.expiresAt) {
-    if (record) {
-      memoryIndex.delete(key);
-      try {
-        const metaPath = path.join(CACHE_DIR, `${key}.json`);
-        if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
-        if (record.filePath && fs.existsSync(record.filePath)) fs.unlinkSync(record.filePath);
-      } catch {
-        // ignore cleanup errors
-      }
-    }
+    if (record) removeEntry(key);
     cacheMisses += 1;
     return null;
   }
@@ -129,7 +218,14 @@ export function getMediaCacheMeta(urlStr: string): CachedMediaMeta | null {
 }
 
 export function registerMediaCacheRoutes(app: Express): void {
+  // Anything cached before a restart is swept at once, then every few minutes,
+  // and each entry also carries its own one-hour timer.
+  sweepMediaCache();
+  const sweepTimer = setInterval(() => sweepMediaCache(), SWEEP_INTERVAL_MS);
+  if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
+
   app.get('/api/media-cache/stats', (_req: Request, res: Response) => {
+    sweepMediaCache();
     const now = Date.now();
     let activeEntries = 0;
     for (const [k, v] of memoryIndex.entries()) {
@@ -142,7 +238,7 @@ export function registerMediaCacheRoutes(app: Express): void {
     res.json({
       ok: true,
       ttlSeconds: MEDIA_CACHE_TTL_SECONDS,
-      ttlLabel: '8h',
+      ttlLabel: '1h',
       activeEntries,
       hits: cacheHits,
       misses: cacheMisses,
@@ -190,7 +286,7 @@ export function registerMediaCacheRoutes(app: Express): void {
 
       ensureCacheDir();
       const key = hashUrlKey(urlStr);
-      const binPath = path.join(CACHE_DIR, `${key}.bin`);
+      const binPath = binPathFor(key);
       fs.writeFileSync(binPath, buf);
       putMediaCacheMeta({
         url: urlStr,

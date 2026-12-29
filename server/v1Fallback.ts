@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from 'express';
 
-const VIDEO_CACHE_TTL_SECONDS = 28800;
+const VIDEO_CACHE_TTL_SECONDS = 3600; // 1 hour
 const GTV = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample';
 
 interface LocalizedMap {
