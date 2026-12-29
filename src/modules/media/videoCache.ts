@@ -1,9 +1,10 @@
 import type { VideoSource } from '../projector/utils/media';
 
-/** 8-hour TTL cache window (28,800 seconds) required by backend/cache contract */
-export const VIDEO_CACHE_TTL_SECONDS = 28800;
+/** 1-hour TTL cache window: a cached video is dropped from the browser's storage an hour after it was cached */
+export const VIDEO_CACHE_TTL_SECONDS = 3600;
 export const VIDEO_CACHE_TTL_MS = VIDEO_CACHE_TTL_SECONDS * 1000;
 export const VIDEO_CACHE_STORAGE_KEY = 'aigameria-video-cache-v1';
+const VIDEO_CACHE_PRUNE_INTERVAL_MS = 60 * 1000;
 
 export interface CachedVideoEntry {
   cacheKey: string;
@@ -45,6 +46,7 @@ export class VideoTtlCache {
   private readonly store = new Map<string, CachedVideoEntry>();
   private readonly ttlMs: number;
   private readonly persistToStorage: boolean;
+  private pruneTimer: number | null = null;
 
   constructor(options?: { ttlSeconds?: number; persistToStorage?: boolean }) {
     const ttlSeconds = options?.ttlSeconds ?? VIDEO_CACHE_TTL_SECONDS;
@@ -52,6 +54,18 @@ export class VideoTtlCache {
     this.persistToStorage = options?.persistToStorage ?? typeof window !== 'undefined';
     if (this.persistToStorage) {
       this.hydrate();
+      // Every entry past its hour is dropped on its own, so nothing stays in the browser's storage.
+      if (typeof window !== 'undefined') {
+        this.pruneTimer = window.setInterval(() => this.prune(), VIDEO_CACHE_PRUNE_INTERVAL_MS);
+      }
+    }
+  }
+
+  /** Stops the background prune timer (tests and teardown). */
+  dispose(): void {
+    if (this.pruneTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
     }
   }
 
@@ -114,13 +128,21 @@ export class VideoTtlCache {
       const parsed = JSON.parse(raw) as CachedVideoEntry[];
       if (!Array.isArray(parsed)) return;
       const now = Date.now();
+      let dropped = 0;
       for (const item of parsed) {
         if (item && item.cacheKey && !isEntryExpired(item, now)) {
           // Blob URLs cannot survive full browser reloads
-          if (item.source?.isLocalFile || item.source?.src?.startsWith('blob:')) continue;
+          if (item.source?.isLocalFile || item.source?.src?.startsWith('blob:')) {
+            dropped += 1;
+            continue;
+          }
           this.store.set(item.cacheKey, item);
+        } else {
+          dropped += 1;
         }
       }
+      // Entries that expired while the app was closed are removed from storage at once.
+      if (dropped > 0) this.persist();
     } catch {
       // Ignore storage read restrictions
     }
